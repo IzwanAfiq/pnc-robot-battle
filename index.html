@@ -3919,7 +3919,7 @@ function makeCone(i, spot){ const p=SPOTS[spot]; return { i, spot, x:p.x, y:p.y,
 function newMatch(builds, spots, mismatch, poses=[]){
   return { robots:[makeRobot(0,builds[0],mismatch,poses[0]), makeRobot(1,builds[1],mismatch,poses[1])],
     cones:[makeCone(0,spots[0]), makeCone(1,spots[1])], time:120, elapsed:0,
-    over:false, winner:null, reason:'', events:[] };
+    over:false, winner:null, reason:'', events:[], combat:false, lic:[false,false], foul:null };
 }
 
 const fwdOf = o => ({x:Math.cos(o.a), y:Math.sin(o.a)});
@@ -4059,7 +4059,13 @@ function stepMatch(M, dt){
     if (!o.moved && (Math.hypot(o.x-o.sx,o.y-o.sy)>3 || Math.abs(o.a-o.sa)>0.25) && (o.cmd.l||o.cmd.r)) o.moved=true;
   }
   const [A,B]=M.robots;
-  if (!A.out && !B.out){ const h=collideRobots(A,B); if (h>12) emit(M,'hit',{v:h,x:(A.x+B.x)/2,y:(A.y+B.y)/2}); }
+  if (!A.out && !B.out){
+    // Combat Mode: how fast each robot is driving into the other, measured before the impact is resolved
+    const adv=M.combat?[[A,B],[B,A]].map(([s,o])=>{ const d=Math.hypot(o.x-s.x,o.y-s.y)||1; return (s.cmd.l||s.cmd.r)?(s.vx*(o.x-s.x)+s.vy*(o.y-s.y))/d:0; }):null;
+    const h=collideRobots(A,B); if (h>12) emit(M,'hit',{v:h,x:(A.x+B.x)/2,y:(A.y+B.y)/2});
+    if (M.combat && h>0){ const bad=[0,1].filter(k=>!M.lic[k] && adv[k]>PUSH_SPEED);
+      if (bad.length){ M.foul=bad.length>1?2:bad[0]; return finish(M,null,'foul'); } }
+  }
   for (const c of M.cones){
     if (!c.out) for (const o of M.robots) if (!o.out){ const h=collideCone(o,c); if (h>15) emit(M,'cone',{v:h}); }
     moveCone(M,c,dt);
@@ -4068,14 +4074,17 @@ function stepMatch(M, dt){
   judge(M,dt);
 }
 
+const PUSH_SPEED=6; // cm/s towards the other robot that counts as pushing it
 function finish(M,winner,reason){ M.over=true; M.winner=winner; M.reason=reason; emit(M,'over',{winner}); }
 
 /* Concept paper 4.5 and 4.6 */
 function judge(M,dt){
   // First fall decides the match: it ends on that step, so anything pushed or falling later never counts.
   const rOut=M.robots.map(o=>o.out), cOut=M.cones.map(c=>c.out);
-  const lost=[rOut[0]||cOut[0], rOut[1]||cOut[1]];
-  if (lost[0]&&lost[1]) return finish(M,null, rOut[0]&&rOut[1]&&!cOut[0]&&!cOut[1]?'bothRobots':'bothOut'); // same instant
+  if (M.combat) for (let k=0;k<2;k++) if (cOut[1-k] && !M.lic[k]){ M.lic[k]=true; emit(M,'license',{team:k}); }
+  // in Combat Mode a falling tower only grants the licence; only a falling robot decides the match
+  const lost=M.combat?rOut:[rOut[0]||cOut[0], rOut[1]||cOut[1]];
+  if (lost[0]&&lost[1]) return finish(M,null, rOut[0]&&rOut[1]&&(M.combat||!cOut[0]&&!cOut[1])?'bothRobots':'bothOut'); // same instant
   if (lost[0]||lost[1]){ const loser=lost[0]?0:1; return finish(M,1-loser, rOut[loser]?'robotOut':'towerOut'); }
   if (M.elapsed>=10){ // 4.5.2 / 4.6.1
     const [a,b]=M.robots;
@@ -4160,6 +4169,8 @@ function thinkAI(ai, M, me, dt){
     const threat=Math.hypot(O.x-mine.x,O.y-mine.y), myGo=Math.hypot(S.x-tower.x,S.y-tower.y);
     if (threat<26) plan='robot'; else if (myGo<45) plan='tower';
   }
+  const locked=M.combat&&!M.lic[me];
+  if (M.combat) plan=locked?'tower':'robot';
   let target=null;
   if (plan==='tower' || plan==='robot'){
     const T=plan==='tower'?tower:O, d=Math.hypot(T.x,T.y)||1;
@@ -4169,6 +4180,11 @@ function thinkAI(ai, M, me, dt){
     // line up from the centre side so the push goes toward the edge
     if (ai.L.smart>0 && align<0.55 && d>18) target={x:T.x-out.x*25, y:T.y-out.y*25};
     else target={x:T.x+out.x*8, y:T.y+out.y*8};
+  }
+  if (locked && target && !O.out){ // go round the other robot instead of through it
+    const dx=target.x-S.x, dy=target.y-S.y, len=Math.hypot(dx,dy)||1, along=((O.x-S.x)*dx+(O.y-S.y)*dy)/len, side=(dx*(O.y-S.y)-dy*(O.x-S.x))/len;
+    if (along>0 && along<len+10 && Math.abs(side)<32){ const s=side>0?-1:1, m=Math.max(10,along);
+      target={x:S.x+dx/len*m-dy/len*s*42, y:S.y+dy/len*m+dx/len*s*42}; }
   }
   let f=0,t=0;
   if (target){
@@ -4182,6 +4198,17 @@ function thinkAI(ai, M, me, dt){
   const pushing=!O.out && Math.hypot(S.x-O.x,S.y-O.y)<24;
   if ((ai.L.smart>0||ai.L.careful) && Math.hypot(nose.x,nose.y)>R_ARENA-2 && !(pushing&&Math.hypot(O.x,O.y)>Math.hypot(S.x,S.y))){
     f=-0.7; t=clamp(wrap(Math.atan2(-S.y,-S.x)-S.a),-1,1)*0.6;
+  }
+  if (locked && !O.out){ // never drive into the other robot without a licence, forwards or backwards
+    const gx=O.x-S.x, gy=O.y-S.y, gap=Math.hypot(gx,gy)||1;
+    const soon=Math.hypot(gx+(O.vx-S.vx)*0.3, gy+(O.vy-S.vy)*0.3);
+    const bearing=wrap(Math.atan2(gy,gx)-S.a), ahead=Math.cos(bearing);
+    if (Math.min(gap,soon)<44 && f*ahead>0.1){ // heading towards it
+      if (gap<32){ f=ahead>0?-0.6:0.6;
+        const back=world(S,Math.sign(f)*(S.hl+14),0); if (Math.hypot(back.x,back.y)>R_ARENA-4) f=0; }
+      else f=0;
+      t=bearing>0?-0.9:0.9;
+    }
   }
   f*=ai.L.speed; t*=ai.L.speed;
   t+=(Math.random()-0.5)*ai.L.noise; f+=(Math.random()-0.5)*ai.L.noise*0.5;
@@ -4649,7 +4676,7 @@ function readInput(i){
 }
 
 /* one human player: against the computer, in the tournament or in training */
-const solo=()=>S.players===1||(!Net.role&&G0.mode!=='battle');
+const solo=()=>S.players===1||(!Net.role&&(G0.mode==='tour'||G0.mode==='train'));
 function opponentBuild(){ const b=cleanBuild(TOUR[G0.stage].build); if(b.body===S.builds[0].body)b.body=b.body==='#22b866'?'#8b4dff':'#22b866'; return b; }
 const fighters=()=>G0.mode==='tour'&&!Net.role?[S.builds[0],opponentBuild()]:S.builds;
 
@@ -4755,17 +4782,27 @@ function showIntro(tab){
       <p class="small">${L('Disimpan pada peranti ini.','Saved on this device.')}</p>`;
   panel(`<div class="home"><section class="hero"><img src="${LOGO}" alt="PNC Robotics"><h1>PNC Robot Battle</h1>
       <p>${L('Tolak robot atau menara lawan keluar gelanggang sebelum mereka tolak anda.','Push the other robot or its tower out of the ring before it pushes you.')}</p>
-      <div class="acts"><button class="play" id="fight">${L('Mula perlawanan','Start match')}</button><button class="alt" id="tour">${L('Kejohanan','Tournament')}</button><button class="alt" id="trn">${L('Mod latihan','Training mode')}</button></div>
+      <div class="acts"><button class="play" id="fight">${L('Mula perlawanan','Start match')}</button><button class="alt" id="cbt">⚔ ${L('Mod Combat','Combat Mode')}</button><button class="alt" id="tour">${L('Kejohanan','Tournament')}</button><button class="alt" id="trn">${L('Mod latihan','Training mode')}</button></div>
       <p class="visits"></p></section><section class="sheet">${sheetTabs(tab)}${body}</section></div>`,'clear'); drawVisits(); wireTabs();
   onSeg((n,v)=>{ if(n==='players'){ if(v==='net')return showOnline(); S.players=Number(v); if(S.players===2&&CFG.src[0]===CFG.src[1]&&CFG.src[0]==='gagoh')CFG.src[1]='keyboard'; }
     else if(n==='level')S.level=v; else if(n==='cam'){store.set('cam',Number(v));View.setCam(Number(v));}
     else if(n==='lang'){lang=v;store.set('lang',v);} else if(Sound.set[n]!==(v==='1'))Sound.toggle(n); showIntro(); });
   const nm=$('#inm'); if(nm)nm.onchange=()=>{ S.builds[0]=cleanBuild({...S.builds[0],name:nm.value}); store.set('b0',S.builds[0]); demoMatch(); };
   const enter=fn=>()=>{ Sound.play('menu'); invite.length===5?showOnline():fn(); };
-  click('#fight',enter(startRound)); click('#tour',enter(showTour)); click('#trn',enter(()=>startTraining(S.train||'rush')));
+  click('#fight',enter(startRound)); click('#tour',enter(showTour)); click('#cbt',enter(showCombat)); click('#trn',enter(()=>startTraining(S.train||'rush')));
   click('#ctl',showControls); click('#rules',showRules);
 }
 function showMenu(){ Sound.play('menu'); showIntro(); }
+/* Combat Mode: the tower is your licence to attack */
+function showCombat(){
+  S.screen='combat';
+  const R=L(['<b>Lesen dahulu:</b> tolak menara (kon) lawan keluar gelanggang untuk dapat lesen menyerang.','Selepas ada lesen, tolak <b>robot</b> lawan keluar gelanggang untuk menang.','<b>Tanpa lesen, jangan tolak robot lawan.</b> Jika anda memandu ke arahnya dan melanggarnya, perlawanan <b>diulang</b> (tiada mata).','Ditolak atau dilanggar oleh lawan bukan kesalahan anda.','Robot yang jatuh kalah, dengan cara apa pun ia jatuh.','Kedua-dua belah boleh mendapat lesen. Masa tamat (2 minit) = seri.'],
+    ['<b>Licence first:</b> push the opponent\'s tower (cone) off the ring to earn your licence to attack.','Once licensed, push the opponent <b>robot</b> off the ring to win.','<b>No licence, no pushing.</b> If you drive into the other robot and hit it, the match is <b>replayed</b> (no point).','Being pushed or hit by your opponent is not your foul.','A robot that falls loses, however it fell.','Both sides can be licensed. Time up (2 minutes) is a draw.']);
+  panel(`<div class="card wide"><h2>⚔ ${L('Mod Combat','Combat Mode')}</h2><ol>${R.map(r=>`<li>${r}</li>`).join('')}</ol>
+    <p class="small">${S.players===2?L('2 pemain pada peranti ini','2 players on this device'):L('Lawan Komputer','Against the computer')} · ${L('perlawanan terbaik daripada 3','best of 3 matches')}</p>
+    <button class="big" id="go">${L('Faham, mula!','Got it, start!')}</button><button id="bk">${L('Kembali','Back')}</button></div>`);
+  click('#go',()=>{G0.mode='combat';startRound();}); click('#bk',showMenu);
+}
 /* ---------- training ---------- */
 const TRAIN={ free:['🚗',['Pandu Bebas','Free Ride'],['Pandu sesuka hati. Tiada kon, tiada masa.','Drive as you like. No cone, no clock.']],
   rush:['⏱',['Lawan Masa','Time Rush'],['60 saat. Langgar kon sebanyak mungkin; setiap kon tambah 2 saat.','60 seconds. Hit as many cones as you can; each one adds 2 seconds.']],
@@ -5073,11 +5110,11 @@ function placeHost(spots){
   placePanel(0,builds,spots,[null,null],p=>{ G0.poses=[p]; G0.want='pose'; Net.send({t:'place',spots,builds,pose:p}); waitPanel(L('Menunggu lawan meletakkan robot…','Waiting for your opponent to place their robot…')); });
 }
 function launch(builds,spots,mismatch,poses){
-  S.screen='play'; G0.spots=spots; G0.M=newMatch(builds,spots,mismatch,poses); View.setMatch(G0.M);
+  S.screen='play'; G0.spots=spots; G0.M=newMatch(builds,spots,mismatch,poses); G0.M.combat=G0.mode==='combat'&&!Net.role; View.setMatch(G0.M);
   G0.phase='count'; G0.timer=3.999; G0.last=0; G0.paused=false; acc=0;
   panel(''); $('#count').textContent=''; $('#hud').style.display='block'; showPad();
   Sound.play(G0.mode==='tour'&&G0.stage===TOUR.length-1?'final':'battle'); hudStatic();
-  toast(L(`Menara: Biru ${spots[0]} · Hijau ${spots[1]}`,`Towers: Blue ${spots[0]} · Green ${spots[1]}`));
+  toast(G0.M.combat?L('⚔ Ambil kon lawan dahulu untuk dapat lesen!','⚔ Take their cone first to get your licence!'):L(`Menara: Biru ${spots[0]} · Hijau ${spots[1]}`,`Towers: Blue ${spots[0]} · Green ${spots[1]}`));
 }
 function beginMatch(spots){
   const builds=Net.role==='host'?[S.builds[0],online.remote]:fighters();
@@ -5102,7 +5139,7 @@ function endMatch(netRoundOver){
   const M=G0.M, guest=Net.role==='guest'; G0.phase='done'; if(!Net.role)openSay(false);
   if(M.winner!==null&&!guest)G0.wins[M.winner]++; Sound.whistle(); if(M.winner!==null)Sound.win(0.8);
   Sound.motor(0,0); Sound.motor(1,0); $('#pad').style.display='none';
-  const roundOver=guest?netRoundOver:Math.max(...G0.wins)>=2||G0.matchNo>=3;
+  const foul=M.reason==='foul', roundOver=guest?netRoundOver:!foul&&(Math.max(...G0.wins)>=2||G0.matchNo>=3);
   const [a,b]=G0.wins, w=a===b?null:a>b?0:1;
   if(roundOver&&!guest){ if(w===null){G0.points[0]++;G0.points[1]++;} else G0.points[w]+=3; }
   if(Net.role==='host'){ Net.send(snapshot()); Net.send({t:'end',winner:M.winner,reason:M.reason,wins:G0.wins,points:G0.points,roundOver}); }
@@ -5110,12 +5147,12 @@ function endMatch(netRoundOver){
   if(tour&&roundOver&&w===0) store.set('tour',G0.stage+1); // progress is kept even if the player leaves now
   const champion=tour&&roundOver&&w===0&&G0.stage===TOUR.length-1;
   const match=M; setTimeout(()=>{ if(S.screen!=='play'||G0.M!==match)return;
-    const title=M.winner===null?L('SERI','DRAW'):L(`${TEAM[M.winner].name[0].toUpperCase()} MENANG`,`${TEAM[M.winner].name[1].toUpperCase()} WINS`);
+    const title=foul?L('LAWAN SEMULA','REMATCH'):M.winner===null?L('SERI','DRAW'):L(`${TEAM[M.winner].name[0].toUpperCase()} MENANG`,`${TEAM[M.winner].name[1].toUpperCase()} WINS`);
     const extra=tour&&roundOver?`<h3>${champion?L('🏆 JUARA KEJOHANAN! 🏆','🏆 TOURNAMENT CHAMPION! 🏆'):w===0?L('Anda mara ke peringkat seterusnya!','You advance to the next stage!'):w===1?L('Anda tersingkir. Cuba lagi!','You are knocked out. Try again!'):L('Seri. Ulang peringkat ini.','Drawn. Replay this stage.')}</h3>`:roundOver?`<h3>${w===null?L('Pusingan seri','Round drawn'):L(`Pasukan ${TEAM[w].name[0]} menang pusingan!`,`${TEAM[w].name[1]} team wins the round!`)}</h3>
         <p>${L('Mata liga','League points')}: <b style="color:${TEAM[0].css}">${G0.points[0]}</b> – <b style="color:${TEAM[1].css}">${G0.points[1]}</b></p>`:'';
-    panel(`<div class="card"><h2 style="color:${M.winner===null?'#ffd24a':TEAM[M.winner].css}">${title}</h2><p>${L(...REASON[M.reason])}</p><p class="score">${G0.wins[0]} – ${G0.wins[1]}</p>${extra}
-      ${guest?`<p>${L('Menunggu hos…','Waiting for the host…')}</p>`:`<button class="big" id="nx">${!roundOver?L('Perlawanan seterusnya','Next match'):!tour?L('Pusingan baharu','New round'):w===0?(champion?L('Lihat kejohanan','View tournament'):L('Peringkat seterusnya','Next stage')):L('Cuba lagi','Try again')}<span id="brk"></span></button>`}<button id="mn">${L('Menu utama','Main menu')}</button></div>`);
-    const next=()=>{ clearInterval(G0.iv); if(roundOver&&tour){ demoMatch(); w===0?showTour():startStage(); } else if(roundOver){G0.round++;startRound();} else {G0.matchNo++;pickCards(0,[]);} };
+    panel(`<div class="card"><h2 style="color:${M.winner===null?'#ffd24a':TEAM[M.winner].css}">${title}</h2><p>${foul?(M.foul===2?L('Kedua-dua robot menolak tanpa lesen','Both robots pushed without a licence'):L(`${TEAM[M.foul].name[0]} menolak robot tanpa lesen`,`${TEAM[M.foul].name[1]} pushed a robot without a licence`)):L(...REASON[M.reason])}</p><p class="score">${G0.wins[0]} – ${G0.wins[1]}</p>${extra}
+      ${guest?`<p>${L('Menunggu hos…','Waiting for the host…')}</p>`:`<button class="big" id="nx">${foul?L('Lawan semula','Rematch'):!roundOver?L('Perlawanan seterusnya','Next match'):!tour?L('Pusingan baharu','New round'):w===0?(champion?L('Lihat kejohanan','View tournament'):L('Peringkat seterusnya','Next stage')):L('Cuba lagi','Try again')}<span id="brk"></span></button>`}<button id="mn">${L('Menu utama','Main menu')}</button></div>`);
+    const next=()=>{ clearInterval(G0.iv); if(roundOver&&tour){ demoMatch(); w===0?showTour():startStage(); } else if(roundOver){G0.round++;startRound();} else {if(!foul)G0.matchNo++;pickCards(0,[]);} };
     let left=10;
     if(!roundOver&&!guest){ $('#brk').textContent=` (${left})`; G0.iv=setInterval(()=>{ if(!$('#brk'))return clearInterval(G0.iv); if(--left<=0)next(); else $('#brk').textContent=` (${left})`; },1000); }
     click('#nx',next); click('#mn',()=>{clearInterval(G0.iv);demoMatch();showMenu();});
@@ -5132,7 +5169,7 @@ function hudStatic(){
   [0,1].forEach(i=>{ const who=net?(i===mine?L('Anda','You'):L('Lawan','Opponent')):solo()&&i===1?L('Komputer','Computer'):src(i);
     $('#n'+i).textContent=`${G0.M.robots[i].build.name||L(...TEAM[i].name).toUpperCase()} · ${who}`;
     $('#w'+i).textContent='●'.repeat(G0.wins[i])+'○'.repeat(2-Math.min(2,G0.wins[i])); });
-  $('#mno').textContent=`${G0.mode==='tour'&&!net?L(...TOUR[G0.stage].name)+' · ':''}${L('Perlawanan','Match')} ${G0.matchNo}/3`;
+  $('#mno').textContent=`${G0.M.combat?'⚔ Combat · ':''}${G0.mode==='tour'&&!net?L(...TOUR[G0.stage].name)+' · ':''}${L('Perlawanan','Match')} ${G0.matchNo}/3`;
 }
 function hudLive(){
   if(G0.M.training)return trainLive();
@@ -5145,7 +5182,7 @@ function hudLive(){
     [['l',r.cmd.l],['r',r.cmd.r]].forEach(([k,v])=>{ const e=$(`#${k}${i}`); e.style.height=Math.abs(v)*50+'%'; e.style.bottom=(v>=0?50:50-Math.abs(v)*50)+'%'; });
     const net=Net.role, local=net?i===(net==='guest'?1:0):!(solo()&&i===1);
     const sig=local&&CFG.src[net?0:i]==='gagoh'&&performance.now()-serial.last>600;
-    $('#st'+i).textContent=sig?L('TIADA ISYARAT RC','NO RC SIGNAL'):`${r.volt.toFixed(1)} V · ${Math.round(r.m*1000)} g${r.slip[0]||r.slip[1]?' · '+L('GELINCIR','SLIP'):''}${r.lift>0.12?' · '+L('DICUNGKIL','LIFTED'):''}`;
+    $('#st'+i).textContent=sig?L('TIADA ISYARAT RC','NO RC SIGNAL'):`${M.combat?(M.lic[i]?'✅ '+L('ADA LESEN','LICENSED'):'🔒 '+L('TIADA LESEN','NO LICENCE'))+' · ':''}${r.volt.toFixed(1)} V · ${Math.round(r.m*1000)} g${r.slip[0]||r.slip[1]?' · '+L('GELINCIR','SLIP'):''}${r.lift>0.12?' · '+L('DICUNGKIL','LIFTED'):''}`;
   });
 }
 
@@ -5156,6 +5193,7 @@ function playEvent(e){
   if(e.type==='hit'){const v=num(e.v,0,200);Sound.hit(v); if(v>28)View.spark(num(e.x,-90,90),num(e.y,-90,90),Math.min(24,v/4|0));}
   else if(e.type==='cone')Sound.cone();
   else if(e.type==='point'){Sound.point();View.spark(e.x,e.y,16);toast(G0.M.training==='rush'?L('+1 kon  +2 s','+1 cone  +2 s'):L('+1 kon','+1 cone'));}
+  else if(e.type==='license'){Sound.whistle();toast(L(`✅ ${TEAM[t].name[0]} dapat LESEN menyerang!`,`✅ ${TEAM[t].name[1]} is LICENSED to attack!`));}
   else if(e.type==='robotOut'){Sound.fall();toast(L(`Robot ${TEAM[t].name[0]} jatuh!`,`${TEAM[t].name[1]} robot is out!`));}
   else if(e.type==='coneOut'){Sound.fall();toast(L(`Menara ${TEAM[t].name[0]} jatuh!`,`${TEAM[t].name[1]} tower is out!`));}
 }
@@ -5218,6 +5256,6 @@ $('#pz').onclick=()=>pause(!G0.paused); $('#mn').onclick=()=>pause(true); $('#cm
 try{ View.init($('#c')); demoMatch(); showIntro(); countVisit().catch(()=>{}); requestAnimationFrame(frame); }
 catch(e){ panel(`<div class="card"><h2>WebGL</h2><p>${L('Pelayar ini tidak dapat memaparkan 3D. Cuba Chrome atau Edge.','This browser cannot show 3D. Try Chrome or Edge.')}</p></div>`); console.error(e); }
 View.setCam(Number(store.get('cam',0))||0);
-window.__game={hear,endMatch,startTraining,showTour,endTraining,placeSolo,S,G0,CFG,serial,online,Net,showMenu,startRound,beginMatch,showGarage,showControls};
+window.__game={showCombat,hear,endMatch,startTraining,showTour,endTraining,placeSolo,S,G0,CFG,serial,online,Net,showMenu,startRound,beginMatch,showGarage,showControls};
 
 </script></body></html>
