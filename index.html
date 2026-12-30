@@ -42,6 +42,7 @@ p{font-size:14px}ol{padding-left:22px}li{margin:5px 0}.score{font-size:40px;font
 #mid button{pointer-events:auto;padding:4px 10px}
 #count{position:absolute;top:32%;left:0;right:0;text-align:center;font-size:96px;font-weight:900;text-shadow:0 0 30px #007a76,0 4px 10px #000}
 @media(max-width:480px){.seg[data-n=level]{display:grid;grid-template-columns:1fr 1fr}}
+.card a{color:#7fe3dd;font-weight:700}
 #sndhint{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9;background:#00A19C;color:#fff;padding:9px 18px;border-radius:20px;font-weight:700;font-size:14px;white-space:nowrap;pointer-events:none}
 #sndhint[hidden]{display:none}
 #toast{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);background:#000c;padding:8px 18px;border-radius:20px;opacity:0;transition:opacity .3s;font-weight:700;max-width:92vw;text-align:center}
@@ -4739,13 +4740,15 @@ const solo=()=>S.players===1||(!Net.role&&(G0.mode==='tour'||G0.mode==='train'))
 function opponentBuild(){ const b=cleanBuild(TOUR[G0.stage].build); if(b.body===S.builds[0].body)b.body=b.body==='#22b866'?'#8b4dff':'#22b866'; return b; }
 const fighters=()=>G0.mode==='tour'&&!Net.role?[S.builds[0],opponentBuild()]:S.builds;
 
-/* ---------- Gagoh over USB (Web Serial) ---------- */
+/* ---------- Gagoh or MDDRC board over USB (Web Serial) ---------- */
+const BOARDS=(/^https?:$/.test(location.protocol)?'':'https://pnc-robot-battle.vercel.app/')+'boards/';
 async function connectGagoh(){
   if(!navigator.serial){ serial.status=L('Pelayar ini tiada Web Serial. Guna Chrome atau Edge pada komputer.','This browser has no Web Serial. Use Chrome or Edge on a computer.'); return showControls(); }
   try{
     await disconnectGagoh();
     const port=await navigator.serial.requestPort(); await port.open({baudRate:Number(CFG.rc.baud)});
-    serial.port=port; serial.status=L('Disambung','Connected'); showControls();
+    try{ await port.setSignals({dataTerminalReady:true}); }catch{} // tells the board that the game is listening
+    serial.port=port; serial.since=performance.now(); serial.lines=[]; serial.status=L('Disambung','Connected'); showControls();
     const dec=new TextDecoder(); let buf='';
     serial.reader=port.readable.getReader();
     for(;;){ const {value,done}=await serial.reader.read(); if(done)break;
@@ -4970,7 +4973,7 @@ function showGarage(i, after=showMenu){
 }
 function showControls(){
   S.screen='controls';
-  const srcSel=i=>`<label>${i?L('Pemain 2 (Hijau)','Player 2 (Green)'):L('Pemain 1 (Biru)','Player 1 (Blue)')}</label>${seg('src'+i,CFG.src[i],[['keyboard',L('Papan kekunci','Keyboard')],['gamepad','Bluetooth / USB gamepad / RC'],['gagoh','GAGOH V2–V4 (USB)']])}`;
+  const srcSel=i=>`<label>${i?L('Pemain 2 (Hijau)','Player 2 (Green)'):L('Pemain 1 (Biru)','Player 1 (Blue)')}</label>${seg('src'+i,CFG.src[i],[['keyboard',L('Papan kekunci','Keyboard')],['gamepad','Bluetooth / USB gamepad / RC'],['gagoh','GAGOH / MDDRC (USB)']])}`;
   const axis=(k,label)=>`<div class="ax"><span>${label}</span><select data-ax="${k}">${[0,1,2,3,4,5,6,7].map(n=>`<option value="${n}" ${CFG.pad.ax[k]===n?'selected':''}>Axis ${n}</option>`).join('')}</select><label class="chk"><input type="checkbox" data-inv="${k}" ${CFG.pad.inv[k]?'checked':''}> ${L('songsang','invert')}</label></div>`;
   panel(`<div class="card wide"><h2>🎮 ${L('Kawalan','Controls')}</h2>${srcSel(0)}${srcSel(1)}
     <div class="cols"><div>
@@ -4980,9 +4983,10 @@ function showControls(){
       ${CFG.pad.mode==='arcade'?axis('f',L('Gas','Throttle'))+axis('t',L('Stereng','Steering')):axis('l',L('Motor kiri','Left motor'))+axis('r',L('Motor kanan','Right motor'))}
       <pre id="padlive"></pre>
     </div><div>
-      <h3>RC + GAGOH</h3><p>${L('Sambung papan GAGOH ke komputer dengan USB. Permainan membaca CH1 (stereng) dan CH2 (gas) daripada Serial, sama seperti firmware V3.0.','Plug the GAGOH board into the computer by USB. The game reads CH1 (steering) and CH2 (throttle) from Serial, as printed by firmware V3.0.')}</p>
-      <p class="warn">⚠ ${L('Cabut bateri motor atau angkat tayar robot: firmware masih menggerakkan motor sebenar.','Unplug motor power or lift the wheels: the firmware still drives the real motors.')}</p>
-      <div class="ax"><span>Baud</span><select id="baud">${[9600,57600,115200].map(n=>`<option ${Number(CFG.rc.baud)===n?'selected':''}>${n}</option>`).join('')}</select><button id="con">${serial.port?L('Sambung semula','Reconnect'):L('Sambung GAGOH','Connect GAGOH')}</button></div>
+      <h3>RC + GAGOH / MDDRC</h3><p>${L('Sambung papan GAGOH ke komputer dengan USB. Permainan membaca CH1 (stereng) dan CH2 (gas) daripada Serial, sama seperti firmware V3.0.','Plug the GAGOH board into the computer by USB. The game reads CH1 (steering) and CH2 (throttle) from Serial, as printed by firmware V3.0.')}</p>
+      <p><b>MDDRC5:</b> ${L('masukkan kod ini ke papan sekali sahaja, kemudian tekan Sambung papan. RC1 = gas, RC2 = stereng.','load this code onto the board once, then press Connect board. RC1 = throttle, RC2 = steering.')} <a href="${BOARDS}MDDRC5_RC_Game.uf2" download>.uf2</a> · <a href="${BOARDS}MDDRC5_RC_Game/MDDRC5_RC_Game.ino" download>.ino</a></p>
+      <p class="warn">⚠ ${L('Cabut bateri motor atau angkat tayar robot: firmware masih menggerakkan motor sebenar.','Unplug motor power or lift the wheels: the firmware still drives the real motors.')} ${L('(Kod MDDRC5 di atas mematikan motor semasa bermain.)','(The MDDRC5 code above turns the motors off while you play.)')}</p>
+      <div class="ax"><span>Baud</span><select id="baud">${[9600,57600,115200].map(n=>`<option ${Number(CFG.rc.baud)===n?'selected':''}>${n}</option>`).join('')}</select><button id="con">${serial.port?L('Sambung semula','Reconnect'):L('Sambung papan','Connect board')}</button></div>
       ${['c1','c2'].map((k,n)=>`<div class="ax"><span>CH${n+1} min/max</span><input type="number" data-rc="${k}0" value="${CFG.rc[k][0]}"><input type="number" data-rc="${k}1" value="${CFG.rc[k][1]}"><label class="chk"><input type="checkbox" data-rci="inv${n+1}" ${CFG.rc['inv'+(n+1)]?'checked':''}> ${L('songsang','invert')}</label></div>`).join('')}
       <pre id="serlive"></pre>
       <p class="small">${L('Jika versi lain tidak dikesan, cetak baris ini dalam loop():','If another version is not detected, print this line in loop():')}<br><code>Serial.print("CH1:");Serial.print(ch1);Serial.print(" CH2:");Serial.println(ch2);</code></p>
@@ -5002,6 +5006,7 @@ function liveControls(){
   p.textContent=pads().map((g,n)=>`#${n+1} ${g.id.slice(0,38)}\n `+g.axes.map((a,i)=>`A${i}:${a.toFixed(2)}`).join(' ')).join('\n')||L('Tiada gamepad dikesan.','No gamepad detected.');
   const fresh=performance.now()-serial.last<600;
   s.textContent=`${L('Status','Status')}: ${serial.status==='off'?L('tidak disambung','not connected'):serial.status}\nCH1 ${serial.ch1}  CH2 ${serial.ch2}  ${fresh?'● LIVE':'○'}\n`+serial.lines.slice(-3).map(l=>l.slice(0,60)).join('\n');
+  if(serial.port&&!fresh&&performance.now()-serial.since>2500) s.textContent+='\n'+(serial.lines.length?L('Papan disambung, tetapi tiada isyarat RC. Hidupkan pemancar.','Board connected, but no RC signal. Turn on the transmitter.'):L('Papan disambung, tetapi tidak menghantar data. Untuk MDDRC5, masukkan kod di atas dahulu.','Board connected, but it sends no data. For an MDDRC5, load the code above first.'));
 }
 function showRules(){
   S.screen='rules';
@@ -5224,7 +5229,7 @@ function toast(t){ const e=$('#toast'); e.textContent=t; e.style.opacity=1; clea
 function hudStatic(){
   $('#pz').textContent=L('Jeda','Pause'); $('#cm').textContent=L('Kamera','Camera'); $('#sayin').placeholder=L('Taip mesej','Type a message'); $('#saygo').textContent=L('Hantar','Send'); const train=G0.mode==='train'&&!Net.role; document.body.classList.toggle('training',train); if(train)$('#saybox').hidden=true; if(!train)$('#tp').hidden=true;
   if(train){ $('#n0').textContent=L(...TRAIN[G0.train][1]); $('#w0').textContent=''; $('#mno').textContent=G0.train==='free'?L('Latihan','Training'):`${L('Rekod','Best')}: ${G0.best}`; return; }
-  const net=Net.role, mine=net==='guest'?1:0; const src=i=>({keyboard:L('Kekunci','Keys'),gamepad:'Gamepad',gagoh:'GAGOH'}[CFG.src[net?0:i]]);
+  const net=Net.role, mine=net==='guest'?1:0; const src=i=>({keyboard:L('Kekunci','Keys'),gamepad:'Gamepad',gagoh:'RC (USB)'}[CFG.src[net?0:i]]);
   [0,1].forEach(i=>{ const who=net?(i===mine?L('Anda','You'):L('Lawan','Opponent')):solo()&&i===1?L('Komputer','Computer'):src(i);
     $('#n'+i).textContent=`${G0.M.robots[i].build.name||L(...TEAM[i].name).toUpperCase()} · ${who}`;
     $('#w'+i).textContent='●'.repeat(G0.wins[i])+'○'.repeat(2-Math.min(2,G0.wins[i])); });
