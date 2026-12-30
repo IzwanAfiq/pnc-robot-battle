@@ -1,8 +1,8 @@
 /*
   MDDRC5 - RC mixed mode + PNC Robot Battle game controller
 
-  RC1: throttle
-  RC2: steering
+  RC1: steering
+  RC2: throttle
 
   Based on the "MDDRC5 - Simple RC mixed-mode example" (same pins, same mixing).
   It does two jobs:
@@ -23,7 +23,7 @@
 
 // true:  RC1 = throttle, RC2 = steering
 // false: RC1 = steering, RC2 = throttle
-const bool RC1_IS_THROTTLE = true;
+const bool RC1_IS_THROTTLE = false;
 
 // Motor alignment (0 to 255). Reduce the faster motor as required.
 const uint8_t MAX_LEFT_FORWARD = 255;
