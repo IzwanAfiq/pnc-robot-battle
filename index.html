@@ -3914,9 +3914,9 @@ function mix(fwd, turn, trimF=0, trimB=0){
   return { l:l/255, r:r/255 };
 }
 
-/* Steering for people, as in PNC Robo Soccer: the stick sets how fast the robot turns, the same standing still or at full speed,
-   and turning does not slow it down. Computer rivals keep the plain wheel mixing, which their difficulty was tuned on. */
-const TURN_RATE=7.8, WHEEL_PULL=1.3; // rad/s at full stick; how much a weaker wheel pulls the robot aside
+/* Steering for people, as in the 500 g PNC Sumo Arena: the wheels do not slide, the robot turns about its rear axle, spins at the
+   same rate and draws the same curve for its size (6.8 rad/s with the standard motor), except that turning does not slow it down. Computer rivals keep the plain wheel mixing, which their difficulty was tuned on. */
+const TURN_RATE=7.6, STEER_LAG=0.08, WHEEL_PULL=1.3; // rad/s at full stick before tyre and blade drag; seconds to answer the stick; how much a weaker wheel pulls the robot aside
 function steer(fwd, turn, trimF=0, trimB=0){
   const c=mix(fwd,turn,trimF,trimB); if (!c.l&&!c.r&&Math.abs(fwd)<0.16&&Math.abs(turn)<0.16) return c;
   const s=mix(fwd,0,trimF,trimB);
@@ -3982,11 +3982,11 @@ function drive(o, dt){
 function driveSteer(o,dt,{vmax,stall,grip,f,rg}){
   const c=o.cmd, on=[-1,1].map(side=>{ const p=world(o,-0.7*o.hl,side*(o.hw-1.4)); return Math.hypot(p.x,p.y)<=R_ARENA; });
   const share=(on[0]+on[1])/2, limit=grip*share, wl=c.a*o.eff[0], wr=c.b*o.eff[1]; // a wheel over the edge has no grip
-  const vf=o.vx*f.x+o.vy*f.y, vs=o.vx*rg.x+o.vy*rg.y;
-  const want=clamp(2*stall*share*((wl+wr)/2-vf/vmax),-2*stall,2*stall), fl=clamp(want,-limit,limit), fs=clamp(-vs*o.m*0.44/dt,-limit,limit);
+  const vf=o.vx*f.x+o.vy*f.y, vs=o.vx*rg.x+o.vy*rg.y-0.7*o.hl*o.w; // sideways slip of the rear axle
+  const want=clamp(4*stall*share*((wl+wr)/2-vf/vmax),-2*stall,2*stall), fl=clamp(want,-limit,limit), fs=clamp(-vs*o.m*0.44/dt,-limit,limit);
   impulse(o,0,0,(f.x*fl+rg.x*fs)*dt,(f.y*fl+rg.y*fs)*dt);
-  const top=limit*o.hw/o.I*dt; o.w+=clamp(c.y+WHEEL_PULL*(wl-wr)-o.w,-top,top);
-  const k=o.w*dt*0.85*share, cs=Math.cos(k), sn=Math.sin(k), vx=o.vx; // the tyres carry the robot round instead of letting it slide wide
+  const top=limit*o.hw/o.I*dt; o.w+=clamp((c.y*Math.min(1.35,vmax/118)+WHEEL_PULL*(wl-wr)-o.w)*(1-Math.exp(-dt/STEER_LAG)),-top,top);
+  const k=o.w*dt*share, cs=Math.cos(k), sn=Math.sin(k), vx=o.vx; // the tyres carry the robot round instead of letting it slide wide
   o.vx=vx*cs-o.vy*sn; o.vy=vx*sn+o.vy*cs;
   const slip=Math.abs(want)>limit*1.05; [-1,1].forEach((side,i)=>{
     o.slip[i]=on[i]&&slip?1:0; o.wheelAng[i]+=(slip||!on[i]?(i?wr:wl)*vmax:vf-side*o.w*o.hw)/3*dt; });
@@ -4735,7 +4735,7 @@ addEventListener('blur',()=>keys.clear());
 /* joysticks: every control works at the same time, so there is nothing to select. Set up joystick teaches any unusual layout */
 const DIRS=['up','down','left','right'], PADS={};
 const allPads=()=>[...(navigator.getGamepads?navigator.getGamepads():[])].filter(p=>p&&p.connected);
-const dz=v=>Math.abs(v||0)<0.15?0:clamp(v,-1,1);
+const dz=v=>Math.abs(v||0)<0.2?0:clamp(v,-1,1);
 const isHat=v=>Math.abs(v)>1.05; // many USB joysticks send the D-pad as one axis that rests outside -1..1
 const hatStep=v=>isHat(v)?-1:Math.round((v+1)*3.5)%8; // 0 up, 2 right, 4 down, 6 left
 const nearHat=(a,b)=>a>=0&&Math.min((a-b+8)%8,(b-a+8)%8)<=1?1:0;
@@ -4771,9 +4771,9 @@ function readInput(i){
   const b=S.builds[i], one=onePlayer(), k=c=>keys.has(c)?1:0, wasd=i===0, arrows=i===1||one;
   const slow=(wasd&&keys.has('ShiftLeft'))||(arrows&&keys.has('ShiftRight'))?0.5:1;
   let f=((wasd?k('KeyW')-k('KeyS'):0)+(arrows?k('ArrowUp')-k('ArrowDown'):0))*slow;
-  let t=((wasd?k('KeyD')-k('KeyA'):0)+(arrows?k('ArrowRight')-k('ArrowLeft'):0))*slow*0.72;
+  let t=((wasd?k('KeyD')-k('KeyA'):0)+(arrows?k('ArrowRight')-k('ArrowLeft'):0))*slow;
   for(const g of [...padsOf(i),...rcOf(i).filter(rcLive).map(rcRead)]){ f+=g.f; t+=g.t; }
-  if(i===0){ const tf=touch.u-touch.d, tt=touch.r-touch.l; if(tf) f=tf; if(tt) t=tt*0.72; }
+  if(i===0){ const tf=touch.u-touch.d, tt=touch.r-touch.l; if(tf) f=tf; if(tt) t=tt; }
   return steer(clamp(f,-1,1),clamp(t,-1,1),Number(b.trimF),Number(b.trimB));
 }
 
@@ -4783,23 +4783,16 @@ function opponentBuild(){ const b=cleanBuild(TOUR[G0.stage].build); if(b.body===
 const fighters=()=>G0.mode==='tour'&&!Net.role?[S.builds[0],opponentBuild()]:S.builds;
 
 /* ---------- Gagoh or MDDRC5 board over USB (Web Serial), one board per player ---------- */
-const RCS=[0,1].map(n=>({n,port:null,reader:null,ch:[1500,1500],at:-1e9,heard:false,since:0,stop:false,range:null,name:''}));
+const RCS=[0,1].map(n=>({n,port:null,reader:null,ch:[1500,1500],at:-1e9,heard:false,since:0,stop:false,name:''}));
 const rcLive=rc=>!!rc.port&&performance.now()-rc.at<900;
-// stick ranges of each Gagoh firmware, so full stick in the game is full stick on the robot
-function rcKind(line){
-  if(/\bRC1:/.test(line))return ['MDDRC5',[1100,1900,1100,1900]];
-  if(/CompLFW:/.test(line))return ['Gagoh 2.3',[1000,2000,1100,1900]];
-  if(/CompFW:/.test(line))return ['Gagoh 3',[1000,2000,1050,1950]];
-  if(/Spd1:/.test(line))return ['Gagoh 2.2',[1000,2000,1000,1950]];
-  return [/VBAT:/.test(line)?'Gagoh 4.0':'RC',[1100,1900,1100,1900]];
-}
+const rcKind=l=>/\bRC1:/.test(l)?'MDDRC5':/CompLFW:/.test(l)?'Gagoh 2.3':/CompFW:/.test(l)?'Gagoh 3':/Spd1:/.test(l)?'Gagoh 2.2':/VBAT:/.test(l)?'Gagoh 4.0':'RC';
 function rcLine(rc,line){
   if(line.trim())rc.heard=true;
   const v=parseGagoh(line); if(!v)return;
   if([v.ch1,v.ch2].some(w=>w<800||w>2200)){ rc.at=-1e9; return; } // radio signal lost: stop at once
-  [rc.name,rc.range]=rcKind(line); rc.ch=[v.ch1,v.ch2]; rc.at=performance.now();
+  rc.name=rcKind(line); rc.ch=[v.ch1,v.ch2]; rc.at=performance.now();
 }
-function rcRead(rc){ const [s,g]=CFG.rcSwap?[rc.ch[1],rc.ch[0]]:rc.ch, r=rc.range; return {f:rcToAxis(g,r[2],r[3]),t:rcToAxis(s,r[0],r[1])}; }
+function rcRead(rc){ const [s,g]=CFG.rcSwap?[rc.ch[1],rc.ch[0]]:rc.ch, ax=us=>dz(rcToAxis(us,1100,1900)); return {f:ax(g),t:ax(s)}; }
 let ctlMsg='', ctlUntil=0;
 function ctlNote(t){ ctlMsg=t; ctlUntil=performance.now()+12000; drawCtl(); }
 async function rcConnect(rc){
