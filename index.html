@@ -77,7 +77,8 @@ input[type=text]{background:#081110;color:#f0f7f6;border:1px solid #2c5450;borde
 .tabs button{min-height:44px;font-size:17px;border:0}.tabs button[aria-selected=true]{background:#00a19c;color:#031b1a}
 .sheet label{font-weight:600;color:#ffc247;font-size:14px;margin:2px 0 0}
 .seg{background:#081110;border-radius:8px;padding:3px;gap:3px}.seg button{border:0;min-height:40px;min-width:0}.seg button.on{background:#007a76;color:#fff}
-.duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}.duo.ctl{gap:8px 10px}.duo.ctl button{margin:0}.duo.ctl button[hidden]{display:none}#ctlst{min-height:3em}
+#jset{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:#000a;padding:16px}#jset[hidden]{display:none}#jset .card{text-align:center;width:min(420px,100%)}
 .lim{display:grid;grid-template-columns:62px minmax(0,1fr) auto;align-items:center;gap:10px;font-weight:600;font-size:13px}
 .lim .bar{width:auto;height:10px;border-radius:5px;background:#081110}.lim .bar i{top:0;bottom:0;right:auto;background:#00a19c}.lim.bad b{color:#ff8a80}.lim.bad .bar i{background:#ff6b5e}
 .perf{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px}.perf .bar i{background:#ffc247}
@@ -110,6 +111,7 @@ body.training #sayb{display:none}
 <div id="tp" hidden></div>
 <div class="bub" id="bub0" hidden></div><div class="bub" id="bub1" hidden></div>
 <section id="saybox" aria-label="Chat" hidden><div id="saywho" class="seg" hidden><button></button><button></button></div><div id="saystk"></div><div id="saylog" role="log"></div><form id="sayform"><input type="text" id="sayin" maxlength="120" autocomplete="off" aria-label="Message"><button id="saygo">Send</button></form></section>
+<div id="jset" role="dialog" aria-modal="true" aria-labelledby="jtext" hidden><div class="card"><div id="jtext" role="status"></div><button id="jcan"></button></div></div>
 <div id="ui"></div><div id="sndhint" hidden></div>
 <script>(()=>{var Mg=Object.create;var rl=Object.defineProperty;var bg=Object.getOwnPropertyDescriptor;var Eg=Object.getOwnPropertyNames;var Tg=Object.getPrototypeOf,Ag=Object.prototype.hasOwnProperty;var Cg=(s,e)=>()=>{try{return e||s((e={exports:{}}).exports,e),e.exports}catch(t){throw e=0,t}},Ys=(s,e)=>{for(var t in e)rl(s,t,{get:e[t],enumerable:!0})},wg=(s,e,t,n)=>{if(e&&typeof e=="object"||typeof e=="function")for(let i of Eg(e))!Ag.call(s,i)&&i!==t&&rl(s,i,{get:()=>e[i],enumerable:!(n=bg(e,i))||n.enumerable});return s};var sf=(s,e,t)=>(t=s!=null?Mg(Tg(s)):{},wg(e||!s||!s.__esModule?rl(t,"default",{value:s,enumerable:!0}):t,s));var Fd=Cg((FM,Od)=>{"use strict";var K={};K.generateIdentifier=function(){return Math.random().toString(36).substring(2,12)};K.localCName=K.generateIdentifier();K.splitLines=function(s){return s.trim().split(`
 `).map(e=>e.trim())};K.splitSections=function(s){return s.split(`
@@ -4693,15 +4695,13 @@ let lang=store.get('lang','bm');
 const L=(bm,en)=>lang==='bm'?bm:en;
 const S={ players:1, level:'sederhana', builds:[cleanBuild(store.get('b0',{})),cleanBuild(store.get('b1',{body:'#22b866'}))],
   mismatch:store.get('mismatch',true), screen:'intro' };
-const CFG={ src:store.get('src',['keyboard','keyboard']), pad:store.get('pad',{mode:'arcade',ax:{t:0,f:1,l:1,r:3},inv:{t:false,f:true,l:true,r:true}}),
-  rc:store.get('rc',{c1:[1000,2000],c2:[1050,1950],inv1:false,inv2:false,baud:115200}) };
+const CFG={ binds:store.get('binds',{}), rcSwap:store.get('rcSwap',false) };
 const esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const online={ remote:null, input:{l:0,r:0,at:0}, snapT:0, events:[], msg:'' };
 const G0={ mode:'battle', train:'free', stage:0, M:null, poses:[], phase:'idle', wins:[0,0], matchNo:1, points:[0,0], round:1, spots:['A','C'], timer:0, ai:null, paused:false, results:[] };
 
 /* ---------- inputs ---------- */
 const keys=new Set(), touch={u:0,d:0,l:0,r:0};
-const serial={ port:null, reader:null, ch1:1500, ch2:1500, last:0, lines:[], status:'off' };
 addEventListener('keydown',e=>{
   if(e.target.tagName==='INPUT'){ if(e.code==='Escape')openSay(false); return; } // typing must not drive the robot
   if(S.screen==='play'&&!e.repeat&&G0.mode!=='train'&&/^Digit[1-8]$/.test(e.code))sticker(Number(e.code.slice(5))-1);
@@ -4710,39 +4710,50 @@ addEventListener('keydown',e=>{
   if(S.screen==='play'&&!e.repeat){ if(e.target.tagName==='INPUT')return; if(e.code==='KeyC')View.cycleCam(); if(e.code==='Escape'||e.code==='KeyP')pause(!G0.paused); } });
 addEventListener('keyup',e=>keys.delete(e.code));
 addEventListener('blur',()=>keys.clear());
-const pads=()=>[...(navigator.getGamepads?navigator.getGamepads():[])].filter(Boolean);
-const dz=v=>Math.abs(v)<0.12?0:v;
-const axisOf=(p,k)=>dz((p.axes[CFG.pad.ax[k]]||0)*(CFG.pad.inv[k]?-1:1));
+
+/* joysticks: every control works at the same time, so there is nothing to select. Set up joystick teaches any unusual layout */
+const DIRS=['up','down','left','right'], PADS={};
+const allPads=()=>[...(navigator.getGamepads?navigator.getGamepads():[])].filter(p=>p&&p.connected);
+const dz=v=>Math.abs(v||0)<0.15?0:clamp(v,-1,1);
+const isHat=v=>Math.abs(v)>1.05; // many USB joysticks send the D-pad as one axis that rests outside -1..1
+const hatStep=v=>isHat(v)?-1:Math.round((v+1)*3.5)%8; // 0 up, 2 right, 4 down, 6 left
+const nearHat=(a,b)=>a>=0&&Math.min((a-b+8)%8,(b-a+8)%8)<=1?1:0;
+function amount(p,b){
+  if(b.t==='b')return p.buttons[b.i]?.pressed?1:0;
+  const v=p.axes[b.i]??0; if(b.t==='h')return nearHat(hatStep(v),b.k);
+  return Math.max(0,dz((v-b.rest)/b.span));
+}
+function readPad(p){
+  const st=PADS[p.index]??={hats:{},used:false}; p.axes.forEach((v,i)=>{if(isHat(v))st.hats[i]=1;});
+  const b=i=>p.buttons[i]?.pressed?1:0, m=CFG.binds[p.id]; let f=0,t=0;
+  if(m){ f=amount(p,m.up)-amount(p,m.down); t=amount(p,m.right)-amount(p,m.left); }
+  else {
+    if(!st.hats[0])t=dz(p.axes[0]); if(!st.hats[1])f=-dz(p.axes[1]);
+    if(p.mapping==='standard'){ f+=b(12)-b(13); t=(t||dz(p.axes[2]))+b(15)-b(14); }
+    for(const i in st.hats){ const k=hatStep(p.axes[i]); f+=nearHat(k,0)-nearHat(k,4); t+=nearHat(k,2)-nearHat(k,6); }
+  }
+  if(f||t||p.buttons.some(x=>x.pressed))st.used=true;
+  return {f:clamp(f,-1,1),t:clamp(t,-1,1),used:st.used};
+}
+const onePlayer=()=>solo()||!!Net.role;
+/* the RC boards and joysticks that drive player i */
+const rcOf=i=>RCS.filter(r=>r.port&&(onePlayer()||r.n===i));
+function padsOf(i){
+  let got=allPads().map(readPad); if(got.some(g=>g.used))got=got.filter(g=>g.used); // some joysticks show up as several devices
+  if(onePlayer())return got;
+  const free=[0,1].filter(n=>!RCS[n].port); // a board always drives the player it was connected for
+  return got.length===1&&free.length===2?(i===1?got:[]):got.filter((g,n)=>free[n]===i);
+}
 
 /* returns mixed motor command {l,r} for player i */
 function readInput(i){
-  const b=S.builds[i], src=CFG.src[i];
-  let f=0,t=0;
-  if(src==='gamepad'){
-    const list=pads(), p=list[S.players===2&&CFG.src[0]==='gamepad'?i:0];
-    if(p){
-      const btn=n=>p.buttons[n]&&p.buttons[n].pressed?1:0;
-      if(CFG.pad.mode==='tank'){ const l=axisOf(p,'l'), r=axisOf(p,'r'); f=(l+r)/2; t=(l-r)/2; }
-      else { f=axisOf(p,'f'); t=axisOf(p,'t'); }
-      f=clamp(f+btn(12)-btn(13),-1,1); t=clamp(t+btn(15)-btn(14),-1,1);
-    }
-  } else if(src==='gagoh'){
-    if(performance.now()-serial.last<600){
-      f=rcToAxis(serial.ch2,CFG.rc.c2[0],CFG.rc.c2[1])*(CFG.rc.inv2?-1:1);
-      t=rcToAxis(serial.ch1,CFG.rc.c1[0],CFG.rc.c1[1])*(CFG.rc.inv1?-1:1);
-    }
-  } else {
-    const one=solo()||!!Net.role, k=c=>keys.has(c)?1:0;
-    const wasd=i===0, arrows=i===1||one;
-    f=(wasd?k('KeyW')-k('KeyS'):0)+(arrows?k('ArrowUp')-k('ArrowDown'):0);
-    t=(wasd?k('KeyD')-k('KeyA'):0)+(arrows?k('ArrowRight')-k('ArrowLeft'):0);
-    const slow=(i===0?keys.has('ShiftLeft'):keys.has('ShiftRight'))?0.5:1;
-    f=clamp(f,-1,1)*slow; t=clamp(t,-1,1)*slow*0.72;
-  }
-  if(i===0){ // on-screen buttons work whatever control source is selected
-    const tf=touch.u-touch.d, tt=touch.r-touch.l; if(tf) f=tf; if(tt) t=tt*0.72;
-  }
-  return mix(f,t,Number(b.trimF),Number(b.trimB),true);
+  const b=S.builds[i], one=onePlayer(), k=c=>keys.has(c)?1:0, wasd=i===0, arrows=i===1||one;
+  const slow=(wasd&&keys.has('ShiftLeft'))||(arrows&&keys.has('ShiftRight'))?0.5:1;
+  let f=((wasd?k('KeyW')-k('KeyS'):0)+(arrows?k('ArrowUp')-k('ArrowDown'):0))*slow;
+  let t=((wasd?k('KeyD')-k('KeyA'):0)+(arrows?k('ArrowRight')-k('ArrowLeft'):0))*slow*0.72;
+  for(const g of [...padsOf(i),...rcOf(i).filter(rcLive).map(rcRead)]){ f+=g.f; t+=g.t; }
+  if(i===0){ const tf=touch.u-touch.d, tt=touch.r-touch.l; if(tf) f=tf; if(tt) t=tt*0.72; }
+  return mix(clamp(f,-1,1),clamp(t,-1,1),Number(b.trimF),Number(b.trimB),true);
 }
 
 /* one human player: against the computer, in the tournament or in training */
@@ -4750,24 +4761,108 @@ const solo=()=>S.players===1||(!Net.role&&(G0.mode==='tour'||G0.mode==='train'))
 function opponentBuild(){ const b=cleanBuild(TOUR[G0.stage].build); if(b.body===S.builds[0].body)b.body=b.body==='#22b866'?'#8b4dff':'#22b866'; return b; }
 const fighters=()=>G0.mode==='tour'&&!Net.role?[S.builds[0],opponentBuild()]:S.builds;
 
-/* ---------- Gagoh or MDDRC board over USB (Web Serial) ---------- */
-const BOARDS=(/^https?:$/.test(location.protocol)?'':'https://pnc-robot-battle.vercel.app/')+'boards/';
-async function connectGagoh(){
-  if(!navigator.serial){ serial.status=L('Pelayar ini tiada Web Serial. Guna Chrome atau Edge pada komputer.','This browser has no Web Serial. Use Chrome or Edge on a computer.'); return showControls(); }
-  try{
-    await disconnectGagoh();
-    const port=await navigator.serial.requestPort(); await port.open({baudRate:Number(CFG.rc.baud)});
-    try{ await port.setSignals({dataTerminalReady:true}); }catch{} // tells the board that the game is listening
-    serial.port=port; serial.since=performance.now(); serial.lines=[]; serial.status=L('Disambung','Connected'); showControls();
-    const dec=new TextDecoder(); let buf='';
-    serial.reader=port.readable.getReader();
-    for(;;){ const {value,done}=await serial.reader.read(); if(done)break;
-      buf+=dec.decode(value,{stream:true}); const parts=buf.split('\n'); buf=parts.pop().slice(-300);
-      for(const line of parts){ serial.lines.push(line.trim()); if(serial.lines.length>6)serial.lines.shift();
-        const v=parseGagoh(line); if(v&&v.ch1>500&&v.ch1<2500&&v.ch2>500&&v.ch2<2500){ serial.ch1=CFG.rc.swap?v.ch2:v.ch1; serial.ch2=CFG.rc.swap?v.ch1:v.ch2; serial.last=performance.now(); } } }
-  }catch(e){ serial.status=L('Gagal sambung: ','Connection failed: ')+e.message+L(' (tutup Serial Monitor Arduino dahulu)',' (close the Arduino Serial Monitor first)'); if(S.screen==='controls')showControls(); }
+/* ---------- Gagoh or MDDRC5 board over USB (Web Serial), one board per player ---------- */
+const RCS=[0,1].map(n=>({n,port:null,reader:null,ch:[1500,1500],at:-1e9,heard:false,since:0,stop:false,range:null,name:''}));
+const rcLive=rc=>!!rc.port&&performance.now()-rc.at<900;
+// stick ranges of each Gagoh firmware, so full stick in the game is full stick on the robot
+function rcKind(line){
+  if(/\bRC1:/.test(line))return ['MDDRC5',[1100,1900,1100,1900]];
+  if(/CompLFW:/.test(line))return ['Gagoh 2.3',[1000,2000,1100,1900]];
+  if(/CompFW:/.test(line))return ['Gagoh 3',[1000,2000,1050,1950]];
+  if(/Spd1:/.test(line))return ['Gagoh 2.2',[1000,2000,1000,1950]];
+  return [/VBAT:/.test(line)?'Gagoh 4.0':'RC',[1100,1900,1100,1900]];
 }
-async function disconnectGagoh(){ try{ if(serial.reader){await serial.reader.cancel(); serial.reader.releaseLock();} if(serial.port)await serial.port.close(); }catch{} serial.reader=null; serial.port=null; serial.status='off'; }
+function rcLine(rc,line){
+  if(line.trim())rc.heard=true;
+  const v=parseGagoh(line); if(!v)return;
+  if([v.ch1,v.ch2].some(w=>w<800||w>2200)){ rc.at=-1e9; return; } // radio signal lost: stop at once
+  [rc.name,rc.range]=rcKind(line); rc.ch=[v.ch1,v.ch2]; rc.at=performance.now();
+}
+function rcRead(rc){ const [s,g]=CFG.rcSwap?[rc.ch[1],rc.ch[0]]:rc.ch, r=rc.range; return {f:rcToAxis(g,r[2],r[3]),t:rcToAxis(s,r[0],r[1])}; }
+let ctlMsg='', ctlUntil=0;
+function ctlNote(t){ ctlMsg=t; ctlUntil=performance.now()+12000; drawCtl(); }
+async function rcConnect(rc){
+  if(rc.port){ rc.stop=true; await rc.reader?.cancel().catch(()=>{}); return; }
+  if(!navigator.serial)return ctlNote(L('RC perlukan Chrome atau Edge pada komputer.','RC needs Chrome or Edge on a computer.'));
+  let port;
+  try{ port=await navigator.serial.requestPort(); }
+  catch{ return ctlNote(L('Tiada papan dipilih. Jika senarai kosong, guna kabel USB yang boleh hantar data.','No board was chosen. If the list was empty, use a USB cable that carries data.')); }
+  if(RCS.some(o=>o.port===port))return ctlNote(L('Papan itu sudah disambung. Pilih yang lain.','That board is already connected. Choose the other one.'));
+  try{ await port.open({baudRate:115200}); await port.setSignals?.({dataTerminalReady:true}).catch(()=>{}); } // some boards only print once this is set
+  catch{ return ctlNote(L('Port tidak dapat dibuka. Tutup Serial Monitor Arduino dan tab permainan lain, kemudian cuba lagi.','Could not open that port. Close the Arduino Serial Monitor and other game tabs, then try again.')); }
+  Object.assign(rc,{port,stop:false,at:-1e9,heard:false,since:performance.now()}); ctlUntil=0; drawCtl();
+  const dec=new TextDecoder(); let buf='';
+  try{ while(port.readable&&!rc.stop){
+    rc.reader=port.readable.getReader();
+    try{ for(;;){ const {value,done}=await rc.reader.read(); if(done)break;
+      buf+=dec.decode(value,{stream:true}); const parts=buf.split('\n'); buf=parts.pop().slice(-500); for(const l of parts)rcLine(rc,l); } if(!port.readable)break; }
+    catch(e){ if(e.name==='NetworkError')rc.stop=true; } // unplugged
+    finally{ rc.reader.releaseLock(); }
+  } }finally{ await port.close().catch(()=>{}); rc.port=null; rc.reader=null; drawCtl(); }
+}
+const ctlHtml=()=>`<label>${L('Kawalan','Controls')}</label><p class="small" style="margin:0 0 6px">${S.players===2?L('P1: W A S D. P2: anak panah.','P1: W A S D. P2: arrows.'):L('W A S D atau anak panah untuk memandu.','W A S D or arrows to drive.')} ${L('Shift perlahan, C kamera, Esc jeda.','Shift for slow, C for camera, Esc to pause.')}</p>
+  <div class="duo ctl"><button id="joy">${L('Tetapkan joystick','Set up joystick')}</button><button id="rc0"></button><button id="rc1"></button><button id="rcsw"></button></div><p class="small" id="ctlst" role="status"></p>`;
+function wireCtl(){
+  click('#joy',startSetup); RCS.forEach((rc,i)=>click('#rc'+i,()=>rcConnect(rc)));
+  click('#rcsw',()=>{ CFG.rcSwap=!CFG.rcSwap; store.set('rcSwap',CFG.rcSwap); drawCtl(); }); drawCtl();
+}
+function put(e,t){ if(e.textContent!==t)e.textContent=t; }
+function drawCtl(){
+  const st=$('#ctlst'); if(!st)return; const two=S.players===2;
+  RCS.forEach((rc,i)=>{ const e=$('#rc'+i); put(e,(rc.port?L('Putuskan RC','Disconnect RC'):L('Sambung RC','Connect RC'))+(two?` P${i+1}`:'')); e.hidden=i===1&&!two&&!rc.port; });
+  const on=RCS.filter(r=>r.port), sw=$('#rcsw'); sw.hidden=!on.length; put(sw,L('Tukar stereng dan gas','Swap steering and throttle'));
+  if(performance.now()<ctlUntil)return put(st,ctlMsg);
+  const say=on.map(rc=>{ const p=two?`P${rc.n+1} `:'';
+    if(rcLive(rc))return `${p}${L('RC disambung','RC connected')} (${rc.name}). CH1 ${rc.ch[0]} / CH2 ${rc.ch[1]}.`;
+    if(performance.now()-rc.since<2500)return p+L('Menyambung…','Connecting…');
+    return p+(rc.heard?L('Papan disambung, tetapi tiada isyarat radio. Hidupkan alat kawalan.','Board connected, but no radio signal. Turn on the transmitter.'):L('Papan disambung, tetapi tiada bacaan. Semak port yang dipilih dan pastikan papan guna kod asal.','Board connected, but no readings. Check that you picked the right port and that the board has its original code.')); });
+  const n=allPads().map(readPad).filter(g=>g.used).length; if(n)say.push(n>1?L(`${n} joystick disambung.`,`${n} joysticks connected.`):L('Joystick disambung.','Joystick connected.'));
+  put(st,say.join(' ')||L('RC: papan Gagoh atau MDDRC5 dengan kod asal. Angkat tayar robot dahulu, kerana motor sebenar masih boleh berpusing.','RC: a Gagoh or MDDRC5 board on its original code. Lift the robot\'s wheels first, because the real motors can still turn.'));
+}
+
+/* Set up joystick: ask for each direction and remember whichever input moved */
+let setup=null, setupHtml='';
+const ASK={up:['DEPAN','FORWARD'],down:['BELAKANG','BACK'],left:['KIRI','LEFT'],right:['KANAN','RIGHT']};
+function setupSay(h){ if(h===setupHtml)return; setupHtml=h; $('#jtext').innerHTML=h; }
+function startSetup(){ setup={n:-1,phase:'pick',map:{},first:{}}; setupHtml=''; $('#jcan').textContent=L('Batal','Cancel'); $('#jset').hidden=false; }
+function endSetup(){ setup=null; $('#jset').hidden=true; }
+$('#jcan').onclick=endSetup;
+function moved(p,base){
+  let best=null, most=0.5;
+  p.buttons.forEach((x,i)=>{ if(x.pressed&&!base.buttons[i]&&most<2){ most=2; best={t:'b',i}; } });
+  p.axes.forEach((v,i)=>{ const r=base.axes[i];
+    if(isHat(r)){ const k=hatStep(v); if(k>=0&&k%2===0&&most<3){ most=3; best={t:'h',i,k}; } return; }
+    const d=v-r; if(!isHat(v)&&Math.abs(d)>most){ most=Math.abs(d); best={t:'a',i,rest:r,span:d>0?1-r:-1-r}; } });
+  return best;
+}
+function setupStep(now){
+  const J=setup, list=allPads();
+  if(J.phase==='pick'){
+    let hit=null, info='';
+    for(const p of list){
+      const first=J.first[p.index]??=[...p.axes];
+      p.axes.forEach((v,i)=>{ if(isHat(v)||!isHat(first[i])&&Math.abs(v)<Math.abs(first[i]))first[i]=v; }); // each axis at rest
+      if(p.buttons.some(b=>b.pressed))hit=p; else if(p.axes.some((v,i)=>Math.abs(v-first[i])>0.5)){ hit=p; J.home=first; }
+      info+=`<p class="small">${L('Dijumpai','Found')}: ${esc(p.id.slice(0,50))}</p>`;
+    }
+    setupSay(`<h2>${L('Tetapkan joystick','Set up joystick')}</h2><p>${L('Tekan mana-mana butang pada joystick, atau tolak batangnya.','Press any button on the joystick, or push the stick.')}</p>${info||`<p class="small">${L('Pelayar belum nampak joystick. Cabut dan pasang semula, kemudian tekan butang.','The browser sees no joystick yet. Unplug it, plug it back in and press a button.')}</p>`}`);
+    if(hit){ J.index=hit.index; J.phase='settle'; J.t=now; } return;
+  }
+  const p=list.find(p=>p.index===J.index); if(!p)return startSetup();
+  if(J.phase==='settle'){
+    setupSay(`<h2>${L('Lepaskan semua…','Let go of everything…')}</h2>`);
+    if(p.buttons.some(b=>b.pressed)||J.rest?.some((v,i)=>Math.abs(v-p.axes[i])>0.1)||J.home?.some((v,i)=>Math.abs(v-p.axes[i])>0.3))J.t=now;
+    J.rest=[...p.axes]; if(now-J.t>500){ J.base={axes:[...p.axes],buttons:p.buttons.map(b=>b.pressed)}; J.n=0; J.phase='ask'; J.key=''; } return;
+  }
+  const hit=moved(p,J.base), dir=DIRS[J.n];
+  if(J.phase==='release'){
+    setupSay(`<h2>${L('Bagus. Lepaskan…','Good. Let go…')}</h2>`); if(hit)J.t=now;
+    if(now-J.t>200){ if(J.n===3){ CFG.binds[p.id]=J.map; store.set('binds',CFG.binds); (PADS[p.index]??={hats:{},used:false}).used=true; endSetup(); ctlNote(L('Joystick siap digunakan.','Joystick is ready.')); return; } J.n++; J.phase='ask'; J.key=''; } return;
+  }
+  setupSay(`<h2>${L('Tolak','Push')} ${L(...ASK[dir])}</h2><p>${L('dan tahan','and hold')} (${J.n+1}/4)</p>`);
+  const key=hit?JSON.stringify(hit):''; if(key!==J.key){ J.key=key; J.t=now; }
+  if(hit&&!Object.values(J.map).some(m=>JSON.stringify(m)===key)&&now-J.t>200){ J.map[dir]=hit; J.phase='release'; J.t=now; }
+}
 
 /* ---------- stickers and chatbox (matches only) ---------- */
 const STICKERS=[['PADU!','#ffd21f','#14162c'],['HEBATNYA AWAK..','#ff5fa2','#fff'],['JAP-JAP','#36bfee','#10122a'],['PANTANG MENYERAH!','#d8232a','#fff'],['COMEBACK IS REAL','#7a3fe0','#fff'],['SEKALI LAGI!','#1f9d57','#fff'],['ADUH!','#f07a1a','#14162c'],['GG!','#ffffff','#14162c']];
@@ -4847,7 +4942,8 @@ function showIntro(tab){
       <label>${L('Kamera','Camera')}</label>${seg('cam',store.get('cam',0),[[0,L('Seluruh gelanggang','Whole field')],[1,L('Dari atas','Top view')],[2,L('Belakang robot','Behind robot')]])}
       <div class="duo"><div><label>${L('Muzik','Music')}</label>${onoff('music')}</div><div><label>${L('Kesan bunyi','Sound effects')}</label>${onoff('sfx')}</div></div>
       <label>${L('Bahasa','Language')}</label>${seg('lang',lang,[['bm','Bahasa Melayu'],['en','English']])}
-      <div class="duo"><button id="ctl">${L('Kawalan','Controls')}</button><button id="rules">${L('Peraturan','Rules')}</button></div>`
+      ${ctlHtml()}
+      <button id="rules">${L('Peraturan','Rules')}</button>`
     :`<h3>${L('Kejohanan','Tournament')}</h3><p>${at>=TOUR.length?L('Juara! 🏆','Champion! 🏆'):`${L('Peringkat','Stage')} ${at+1}/${TOUR.length}: ${L(...TOUR[at].name)}`}</p>
       <h3>${L('Lawan Masa: kon dilanggar dalam 60 saat','Time Rush: cones hit in 60 seconds')}</h3><p class="score">${b.rush}</p>
       <h3>${L('Kon Tanpa Had: skor terbaik','Unlimited Cones: best score')}</h3><p class="score">${b.endless}</p>
@@ -4856,13 +4952,13 @@ function showIntro(tab){
       <p>${L('Tolak robot atau menara lawan keluar gelanggang sebelum mereka tolak anda.','Push the other robot or its tower out of the ring before it pushes you.')}</p>
       <div class="acts"><button class="play" id="fight">${L('Mula perlawanan','Start match')}</button><button class="alt" id="cbt">⚔ ${L('Mod Combat','Combat Mode')}</button><button class="alt" id="tour">${L('Kejohanan','Tournament')}</button><button class="alt" id="trn">${L('Mod latihan','Training mode')}</button></div>
       <p class="visits"></p></section><section class="sheet">${sheetTabs(tab)}${body}</section></div>`,'clear'); drawVisits(); wireTabs();
-  onSeg((n,v)=>{ if(n==='players'){ if(v==='net')return showOnline(); S.players=Number(v); if(S.players===2&&CFG.src[0]===CFG.src[1]&&CFG.src[0]==='gagoh')CFG.src[1]='keyboard'; }
+  onSeg((n,v)=>{ if(n==='players'){ if(v==='net')return showOnline(); S.players=Number(v); }
     else if(n==='level')S.level=v; else if(n==='cam'){store.set('cam',Number(v));View.setCam(Number(v));}
     else if(n==='lang'){lang=v;store.set('lang',v);} else if(Sound.set[n]!==(v==='1'))Sound.toggle(n); showIntro(); });
   const nm=$('#inm'); if(nm)nm.onchange=()=>{ S.builds[0]=cleanBuild({...S.builds[0],name:nm.value}); store.set('b0',S.builds[0]); demoMatch(); };
   const enter=fn=>()=>{ Sound.play('menu'); invite.length===5?showOnline():fn(); };
   click('#fight',enter(startRound)); click('#tour',enter(showTour)); click('#cbt',enter(showCombat)); click('#trn',enter(()=>startTraining(S.train||'rush')));
-  click('#ctl',showControls); click('#rules',showRules);
+  if(tab==='set')wireCtl(); click('#rules',showRules);
 }
 function showMenu(){ Sound.play('menu'); showIntro(); }
 /* Combat Mode: the tower is your licence to attack */
@@ -4980,44 +5076,6 @@ function showGarage(i, after=showMenu){
   click('#rs',()=>{S.builds[i]=cleanBuild(i?{body:'#22b866'}:{});save();again();});
   click('#ok',()=>{ if(nm){S.builds[i]=cleanBuild({...S.builds[i],name:nm.value});store.set('b'+i,S.builds[i]);demoMatch();} after(); });
   if(!G0.M||G0.M.robots[i].build.chassis!==b.chassis)demoMatch();
-}
-function showControls(){
-  S.screen='controls';
-  const srcSel=i=>`<label>${i?L('Pemain 2 (Hijau)','Player 2 (Green)'):L('Pemain 1 (Biru)','Player 1 (Blue)')}</label>${seg('src'+i,CFG.src[i],[['keyboard',L('Papan kekunci','Keyboard')],['gamepad','Bluetooth / USB gamepad / RC'],['gagoh','GAGOH / MDDRC (USB)']])}`;
-  const axis=(k,label)=>`<div class="ax"><span>${label}</span><select data-ax="${k}">${[0,1,2,3,4,5,6,7].map(n=>`<option value="${n}" ${CFG.pad.ax[k]===n?'selected':''}>Axis ${n}</option>`).join('')}</select><label class="chk"><input type="checkbox" data-inv="${k}" ${CFG.pad.inv[k]?'checked':''}> ${L('songsang','invert')}</label></div>`;
-  panel(`<div class="card wide"><h2>🎮 ${L('Kawalan','Controls')}</h2>${srcSel(0)}${srcSel(1)}
-    <div class="cols"><div>
-      <h3>${L('Papan kekunci','Keyboard')}</h3><p>P1: <kbd>W A S D</kbd>, <kbd>Shift</kbd> ${L('perlahan','slow')}<br>P2: <kbd>↑ ↓ ← →</kbd><br>${L('Mod 1 pemain: kedua-duanya boleh. ','1-player mode: either works. ')}<kbd>C</kbd> ${L('kamera','camera')}, <kbd>Esc</kbd> ${L('jeda','pause')}</p>
-      <h3>Gamepad / RC</h3><p>${L('Pasangkan alat melalui Bluetooth komputer, kemudian tekan satu butang. Pemancar RC dengan mod simulator USB/Bluetooth juga muncul di sini.','Pair it in the computer\'s Bluetooth settings, then press a button. An RC transmitter with a USB/Bluetooth simulator mode also appears here.')}</p>
-      ${seg('mode',CFG.pad.mode,[['arcade',L('Arked (gas + stereng)','Arcade (throttle + steer)')],['tank',L('Tangki (2 batang)','Tank (2 sticks)')]])}
-      ${CFG.pad.mode==='arcade'?axis('f',L('Gas','Throttle'))+axis('t',L('Stereng','Steering')):axis('l',L('Motor kiri','Left motor'))+axis('r',L('Motor kanan','Right motor'))}
-      <pre id="padlive"></pre>
-    </div><div>
-      <h3>RC + GAGOH / MDDRC</h3><p>${L('Sambung papan GAGOH ke komputer dengan USB. Permainan membaca CH1 (stereng) dan CH2 (gas) daripada Serial, sama seperti firmware V3.0.','Plug the GAGOH board into the computer by USB. The game reads CH1 (steering) and CH2 (throttle) from Serial, as printed by firmware V3.0.')}</p>
-      <p><b>MDDRC5:</b> ${L('guna firmware asal, terus tekan Sambung papan. RC1 = stereng, RC2 = gas. Pilihan: kod ini lebih lancar dan mematikan motor semasa bermain','use the original firmware and just press Connect board. RC1 = steering, RC2 = throttle. Optional: this code is smoother and turns the motors off while you play')} <a href="${BOARDS}MDDRC5_RC_Game.uf2" download>.uf2</a> · <a href="${BOARDS}MDDRC5_RC_Game/MDDRC5_RC_Game.ino" download>.ino</a></p>
-      <p class="warn">⚠ ${L('Cabut bateri motor atau angkat tayar robot: firmware masih menggerakkan motor sebenar.','Unplug motor power or lift the wheels: the firmware still drives the real motors.')}</p>
-      <div class="ax"><span>Baud</span><select id="baud">${[9600,57600,115200].map(n=>`<option ${Number(CFG.rc.baud)===n?'selected':''}>${n}</option>`).join('')}</select><button id="con">${serial.port?L('Sambung semula','Reconnect'):L('Sambung papan','Connect board')}</button></div>
-      ${['c1','c2'].map((k,n)=>`<div class="ax"><span>CH${n+1} min/max</span><input type="number" data-rc="${k}0" value="${CFG.rc[k][0]}"><input type="number" data-rc="${k}1" value="${CFG.rc[k][1]}"><label class="chk"><input type="checkbox" data-rci="inv${n+1}" ${CFG.rc['inv'+(n+1)]?'checked':''}> ${L('songsang','invert')}</label></div>`).join('')}
-      <label class="chk"><input type="checkbox" data-rci="swap" ${CFG.rc.swap?'checked':''}> ${L('Tukar gas dan stereng (jika depan/belakang jadi kiri/kanan)','Swap throttle and steering (if forward/back comes out as left/right)')}</label>
-      <pre id="serlive"></pre>
-      <p class="small">${L('Jika versi lain tidak dikesan, cetak baris ini dalam loop():','If another version is not detected, print this line in loop():')}<br><code>Serial.print("CH1:");Serial.print(ch1);Serial.print(" CH2:");Serial.println(ch2);</code></p>
-    </div></div>
-    <button class="big" id="ok">${L('Selesai','Done')}</button></div>`);
-  const save=()=>{store.set('src',CFG.src);store.set('pad',CFG.pad);store.set('rc',CFG.rc);};
-  onSeg((n,v)=>{ if(n==='mode')CFG.pad.mode=v; else { const i=Number(n.slice(3)); CFG.src[i]=v; if(v==='gagoh'&&CFG.src[1-i]==='gagoh')CFG.src[1-i]='keyboard'; } save(); showControls(); });
-  document.querySelectorAll('[data-ax]').forEach(e=>e.onchange=()=>{CFG.pad.ax[e.dataset.ax]=Number(e.value);save();});
-  document.querySelectorAll('[data-inv]').forEach(e=>e.onchange=()=>{CFG.pad.inv[e.dataset.inv]=e.checked;save();});
-  document.querySelectorAll('[data-rc]').forEach(e=>e.onchange=()=>{const k=e.dataset.rc; CFG.rc[k.slice(0,2)][Number(k[2])]=Number(e.value);save();});
-  document.querySelectorAll('[data-rci]').forEach(e=>e.onchange=()=>{CFG.rc[e.dataset.rci]=e.checked;save();});
-  $('#baud').onchange=e=>{CFG.rc.baud=Number(e.target.value);save();};
-  click('#con',connectGagoh); click('#ok',showMenu);
-}
-function liveControls(){
-  const p=$('#padlive'), s=$('#serlive'); if(!p||!s)return;
-  p.textContent=pads().map((g,n)=>`#${n+1} ${g.id.slice(0,38)}\n `+g.axes.map((a,i)=>`A${i}:${a.toFixed(2)}`).join(' ')).join('\n')||L('Tiada gamepad dikesan.','No gamepad detected.');
-  const fresh=performance.now()-serial.last<600;
-  s.textContent=`${L('Status','Status')}: ${serial.status==='off'?L('tidak disambung','not connected'):serial.status}\nCH1 ${serial.ch1}  CH2 ${serial.ch2}  ${fresh?'● LIVE':'○'}\n`+serial.lines.slice(-3).map(l=>l.slice(0,60)).join('\n');
-  if(serial.port&&!fresh&&performance.now()-serial.since>2500) s.textContent+='\n'+(serial.lines.length?L('Papan disambung, tetapi tiada isyarat RC. Hidupkan pemancar.','Board connected, but no RC signal. Turn on the transmitter.'):L('Papan disambung, tetapi tidak menghantar data. Untuk MDDRC5, papan perlu firmware asal atau kod di atas.','Board connected, but it sends no data. An MDDRC5 needs its original firmware or the code above.'));
 }
 function showRules(){
   S.screen='rules';
@@ -5240,7 +5298,7 @@ function toast(t){ const e=$('#toast'); e.textContent=t; e.style.opacity=1; clea
 function hudStatic(){
   $('#pz').textContent=L('Jeda','Pause'); $('#cm').textContent=L('Kamera','Camera'); $('#sayin').placeholder=L('Taip mesej','Type a message'); $('#saygo').textContent=L('Hantar','Send'); const train=G0.mode==='train'&&!Net.role; document.body.classList.toggle('training',train); if(train)$('#saybox').hidden=true; if(!train)$('#tp').hidden=true;
   if(train){ $('#n0').textContent=L(...TRAIN[G0.train][1]); $('#w0').textContent=''; $('#mno').textContent=G0.train==='free'?L('Latihan','Training'):`${L('Rekod','Best')}: ${G0.best}`; return; }
-  const net=Net.role, mine=net==='guest'?1:0; const src=i=>({keyboard:L('Kekunci','Keys'),gamepad:'Gamepad',gagoh:'RC (USB)'}[CFG.src[net?0:i]]);
+  const net=Net.role, mine=net==='guest'?1:0; const src=i=>rcOf(i).length?'RC':padsOf(i).some(g=>g.used)?'Joystick':L('Kekunci','Keys');
   [0,1].forEach(i=>{ const who=net?(i===mine?L('Anda','You'):L('Lawan','Opponent')):solo()&&i===1?L('Komputer','Computer'):src(i);
     $('#n'+i).textContent=`${G0.M.robots[i].build.name||L(...TEAM[i].name).toUpperCase()} · ${who}`;
     $('#w'+i).textContent='●'.repeat(G0.wins[i])+'○'.repeat(2-Math.min(2,G0.wins[i])); });
@@ -5256,7 +5314,7 @@ function hudLive(){
     $('#led'+i).style.background=led; $('#led'+i).style.boxShadow=`0 0 10px ${led}`;
     [['l',r.cmd.l],['r',r.cmd.r]].forEach(([k,v])=>{ const e=$(`#${k}${i}`); const h=Math.min(1,Math.abs(v))*50; e.style.height=h+'%'; e.style.bottom=(v>=0?50:50-h)+'%'; });
     const net=Net.role, local=net?i===(net==='guest'?1:0):!(solo()&&i===1);
-    const sig=local&&CFG.src[net?0:i]==='gagoh'&&performance.now()-serial.last>600;
+    const boards=local?rcOf(net?0:i):[], sig=boards.length>0&&!boards.some(rcLive);
     $('#st'+i).textContent=sig?L('TIADA ISYARAT RC','NO RC SIGNAL'):`${M.combat?(M.lic[i]?'✅ '+L('ADA LESEN','LICENSED'):'🔒 '+L('TIADA LESEN','NO LICENCE'))+' · ':''}${r.volt.toFixed(1)} V · ${Math.round(r.m*1000)} g${r.slip[0]||r.slip[1]?' · '+L('GELINCIR','SLIP'):''}${r.lift>0.12?' · '+L('DICUNGKIL','LIFTED'):''}`;
   });
 }
@@ -5315,7 +5373,7 @@ function frame(now){
   }
   if(S.screen!=='play')$('#tp').hidden=true;
   sayFrame(performance.now());
-  if(S.screen==='controls')liveControls();
+  if(setup)setupStep(now); if(S.screen==='intro')drawCtl();
   View.draw(M,G0.paused?0:dt,clockT,S.screen!=='play');
   requestAnimationFrame(frame);
 }
@@ -5342,6 +5400,6 @@ try{
   hint.textContent=L('🔊 Tekan mana-mana untuk mula lagu','🔊 Tap anywhere to start the music');
   const iv=setInterval(check,200);
 }catch(e){ console.error(e); }
-window.__game={showCombat,hear,endMatch,startTraining,showTour,endTraining,placeSolo,S,G0,CFG,serial,online,Net,showMenu,startRound,beginMatch,showGarage,showControls};
+window.__game={showCombat,hear,endMatch,startTraining,showTour,endTraining,placeSolo,S,G0,CFG,RCS,online,Net,showMenu,startRound,beginMatch,showGarage};
 
 </script></body></html>
