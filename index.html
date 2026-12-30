@@ -41,7 +41,8 @@ p{font-size:14px}ol{padding-left:22px}li{margin:5px 0}.score{font-size:40px;font
 #mid{position:absolute;top:8px;left:50%;transform:translateX(-50%);text-align:center}#clock{font-size:36px;font-weight:900;font-variant-numeric:tabular-nums;text-shadow:0 2px 8px #000}
 #mid button{pointer-events:auto;padding:4px 10px}
 #count{position:absolute;top:32%;left:0;right:0;text-align:center;font-size:96px;font-weight:900;text-shadow:0 0 30px #007a76,0 4px 10px #000}
-@media(max-width:480px){.seg[data-n=level]{display:grid;grid-template-columns:1fr 1fr}}
+.seg[data-n=tab] button{padding:10px 4px}
+@media(max-width:480px){.seg[data-n=level],.seg[data-n=motor]{display:grid;grid-template-columns:1fr 1fr}.seg[data-n=tab] button{font-size:12px;padding:8px 2px}}
 .card a{color:#7fe3dd;font-weight:700}
 #sndhint{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9;background:#00A19C;color:#fff;padding:9px 18px;border-radius:20px;font-weight:700;font-size:14px;white-space:nowrap;pointer-events:none}
 #sndhint[hidden]{display:none}
@@ -3859,7 +3860,7 @@ const CHASSIS = {
   tenggiling:{ hl:10.5, hw:11,   g:225, rear:0.62, wedge:0.92, liftable:0.75 },
 };
 const PARTS = {
-  motor:{ laju:{g:24,v:155,f:115}, seimbang:{g:36,v:118,f:175}, tork:{g:52,v:82,f:260} },
+  motor:{ sangat:{g:28,v:215,f:125}, laju:{g:24,v:155,f:115}, seimbang:{g:36,v:118,f:175}, tork:{g:52,v:82,f:260} },
   wheel:{ tpu:{g:26,mu:0.78}, silikon:{g:42,mu:1.08} },
   batt: { s2:{g:40,k:0.68,v:8.2}, s3:{g:60,k:1.0,v:12.3} },
   blade:{ standard:{g:30,wedge:2,skid:0.14}, rendah:{g:40,wedge:3,skid:0.22}, dinding:{g:50,wedge:1,skid:0.10} },
@@ -3897,11 +3898,15 @@ const weightOf = b => frameOf(b) + PARTS.motor[b.motor].g + PARTS.wheel[b.wheel]
 
 const clamp = (v,a,b) => v<a?a:v>b?b:v;
 
-/* Same mixing as the ROBOBUAS RC GAGOH V3.0 firmware: deadband 40, fwd±turn, trimmer compensation. */
-function mix(fwd, turn, trimF=0, trimB=0){
+/* Same mixing as the ROBOBUAS RC GAGOH V3.0 firmware: deadband 40, fwd±turn, trimmer compensation.
+   keepSpeed (used for people, not the computer) gives back the forward speed that the 255 limit takes away in a turn,
+   so the robot does not slow down when it steers. */
+const WHEEL_MAX=1.5;
+function mix(fwd, turn, trimF=0, trimB=0, keepSpeed=false){
   let f = clamp(fwd,-1,1)*255, t = clamp(turn,-1,1)*255;
   if (Math.abs(f)<40 && Math.abs(t)<40) return {l:0,r:0};
   let l = clamp(f+t,-255,255), r = clamp(f-t,-255,255);
+  if (keepSpeed){ const lost = f-(l+r)/2; l += lost; r += lost; } // same turn, full speed
   // trim value: negative trims the left motor, positive trims the right motor
   const cl = v => v<0 ? -v : 0, cr = v => v>0 ? v : 0;
   if (l>0) l -= cl(trimF)*Math.abs(l)/255;
@@ -3947,7 +3952,7 @@ function drive(o, dt){
     if (Math.hypot(p.x,p.y)>R_ARENA){ o.wheelAng[k]+=cmd*vmax/3*dt; o.slip[k]=0; return; } // wheel over the edge: no grip
     const v=velAt(o,rx,ry), vl=v.x*f.x+v.y*f.y, vs=v.x*rg.x+v.y*rg.y;
     const limit = wh.mu*N*rear/2;
-    const want = stall*(cmd - vl/vmax);
+    const want = clamp(stall*(cmd - vl/vmax),-stall,stall);
     const flong = clamp(want,-limit,limit);
     o.slip[k] = Math.abs(want)>limit*1.05 ? 1 : 0;
     const flat = clamp(-vs*o.m*0.22/dt, -limit, limit);
@@ -4158,7 +4163,9 @@ function copyMatch(M){
 function tryMove(M0, me, move, keep, seen){
   const M=copyMatch(M0), S=M.robots[me], O=M.robots[1-me], [plan,mf,mt]=move;
   const mine=makeAI(GILA_BASE), foe=makeAI(GILA_BASE); mine.plan=plan; mine.planT=foe.planT=99; mine.force=true; mine.wait=foe.wait=0;
-  foe.plan=Math.hypot(O.x-M.cones[me].x,O.y-M.cones[me].y)<45?'tower':'robot';
+  // guess what the rival is after from where it is pointing
+  const aim=p=>Math.cos(Math.atan2(p.y-O.y,p.x-O.x)-O.a), mt0=M.cones[me];
+  foe.plan=Math.hypot(O.x-mt0.x,O.y-mt0.y)<45||aim(mt0)>aim(S)?'tower':'robot'; foe.force=true;
   for (let n=0;n<GILA_STEPS&&!M.over;n++){
     const t=n*GILA_DT, a=t<GILA_LAG?keep:mf!==undefined&&t<GILA_LAG+0.3?{f:mf,t:mt}:thinkAI(mine,M,me,GILA_DT);
     S.cmd=mix(a.f,a.t);
@@ -4735,7 +4742,7 @@ function readInput(i){
   if(i===0){ // on-screen buttons work whatever control source is selected
     const tf=touch.u-touch.d, tt=touch.r-touch.l; if(tf) f=tf; if(tt) t=tt*0.72;
   }
-  return mix(f,t,Number(b.trimF),Number(b.trimB));
+  return mix(f,t,Number(b.trimF),Number(b.trimB),true);
 }
 
 /* one human player: against the computer, in the tournament or in training */
@@ -4940,7 +4947,7 @@ function showGarage(i, after=showMenu){
     look:`<label>${L('Nama robot','Robot name')}</label><input type="text" id="nm" maxlength="10" value="${esc(b.name)}" placeholder="PNC ${i+1}">
       ${swatch('body',L('Warna badan','Body colour'))}${swatch('accent',L('Warna kedua','Accent colour'))}
       ${sel('decal',L('Pelekat','Decal'),[['none',L('Nama','Name')],['jalur',L('Jalur','Stripes')],['chevron','Chevron'],['nombor',L('Nombor','Number')]])}`,
-    mech:`${sel('motor',L('Motor gear','Gear motor'),[['laju',L('Laju','Fast')],['seimbang',L('Seimbang','Balanced')],['tork',L('Tork tinggi','High torque')]])}
+    mech:`${sel('motor',L('Motor gear','Gear motor'),[['sangat',L('Sangat laju','Very fast')],['laju',L('Laju','Fast')],['seimbang',L('Seimbang','Balanced')],['tork',L('Tork tinggi','High torque')]])}
       ${sel('wheel',L('Tayar','Tyres'),[['tpu','TPU'],['silikon',L('Silikon (lebih cengkam)','Silicone (more grip)')]])}
       ${sel('batt',L('Bateri','Battery'),[['s2','2S 7.4 V'],['s3','3S 11.1 V']])}
       ${sel('blade',L('Sudu hadapan','Front scoop'),[['standard','Standard'],['rendah',L('Rendah (cungkil)','Low (gets under)')],['dinding',L('Dinding','Wall')]])}`,
@@ -4952,12 +4959,12 @@ function showGarage(i, after=showMenu){
   }[tab];
   const y=$('#ui').scrollTop;
   const meter=(n,val,max,txt,cls='')=>`<div class="lim ${cls}"><span>${n}</span><div class="bar"><i style="width:${Math.min(100,val/max*100)}%"></i></div><b>${txt}</b></div>`;
-  const mot={laju:[3,1],seimbang:[2,2],tork:[1,3]}[b.motor], grip=b.wheel==='silikon'?3:2, scoop={standard:2,rendah:3,dinding:1}[b.blade];
+  const mot={sangat:[4,1],laju:[3,1],seimbang:[2,2],tork:[1,3]}[b.motor], grip=b.wheel==='silikon'?3:2, scoop={standard:2,rendah:3,dinding:1}[b.blade];
   panel(`<div class="card gar">${after===showMenu?sheetTabs('gar'):`<h2>${L('Bengkel Robot','Robot Garage')}</h2>`}
     ${S.players===2&&after===showMenu?seg('who',i,[[0,L('Pasukan Biru','Blue team')],[1,L('Pasukan Hijau','Green team')]]):''}
     ${seg('tab',tab,tabs)}${body}
     ${meter(L('Berat','Weight'),w,500,w+' / 500 g',w>500?'bad':'')}${meter(L('Panjang','Length'),b.len,25,b.len+' / 25 cm')}${meter(L('Lebar','Width'),b.wid,25,b.wid+' / 25 cm')}
-    <div class="perf">${meter(L('Laju','Speed'),mot[0],3,'')}${meter(L('Tolak','Push'),mot[1],3,'')}${meter(L('Cengkam','Grip'),grip,3,'')}${meter(L('Cungkil','Pickup'),scoop,3,'')}</div>
+    <div class="perf">${meter(L('Laju','Speed'),mot[0],4,'')}${meter(L('Tolak','Push'),mot[1],3,'')}${meter(L('Cengkam','Grip'),grip,3,'')}${meter(L('Cungkil','Pickup'),scoop,3,'')}</div>
     <div class="inspect ${w<=500?'ok':'bad'}">${L('PEMERIKSAAN','INSPECTION')}: <b>${w} g</b> / 500 g · ${b.len} × ${b.wid} cm · ${w<=500?L('LULUS ✔','PASS ✔'):L('GAGAL','FAIL')}</div>
     <div class="row"><button id="rs">${L('Set semula','Reset')}</button><button class="big" id="ok">${L('Selesai','Done')}</button></div></div>`,'side');
   $('#ui').scrollTop=y; View.setFocus(i);
@@ -5064,7 +5071,7 @@ function onData(d){
   if(d.t==='say')return hear(d);
   if(Net.role==='host'){
     if(d.t==='hello'&&!online.remote){ online.remote=cleanBuild(d.build); if(weightOf(online.remote)>500)online.remote.ballast=0; if(online.remote.body===S.builds[0].body)online.remote.body=online.remote.body==='#22b866'?'#1e7bff':'#22b866'; G0.points=[0,0]; G0.round=1; startRound(); }
-    else if(d.t==='in') online.input={l:num(d.l,-1,1),r:num(d.r,-1,1),at:performance.now()};
+    else if(d.t==='in') online.input={l:num(d.l,-WHEEL_MAX,WHEEL_MAX),r:num(d.r,-WHEEL_MAX,WHEEL_MAX),at:performance.now()};
     else if(d.t==='card'&&S.screen==='cards'&&G0.want==='card'&&['C','D'].includes(d.s)){ G0.want=null; placeHost([G0.hostCard,d.s]); }
     else if(d.t==='pose'&&G0.want==='pose'){ G0.want=null; G0.poses[1]=cleanPose(d); beginMatch(G0.spots); }
     return;
@@ -5247,7 +5254,7 @@ function hudLive(){
   M.robots.forEach((r,i)=>{
     const led=(!r.cmd.l&&!r.cmd.r)?'#00e044':(r.cmd.l+r.cmd.r>=0?'#2f7bff':'#ff3b3b');
     $('#led'+i).style.background=led; $('#led'+i).style.boxShadow=`0 0 10px ${led}`;
-    [['l',r.cmd.l],['r',r.cmd.r]].forEach(([k,v])=>{ const e=$(`#${k}${i}`); e.style.height=Math.abs(v)*50+'%'; e.style.bottom=(v>=0?50:50-Math.abs(v)*50)+'%'; });
+    [['l',r.cmd.l],['r',r.cmd.r]].forEach(([k,v])=>{ const e=$(`#${k}${i}`); const h=Math.min(1,Math.abs(v))*50; e.style.height=h+'%'; e.style.bottom=(v>=0?50:50-h)+'%'; });
     const net=Net.role, local=net?i===(net==='guest'?1:0):!(solo()&&i===1);
     const sig=local&&CFG.src[net?0:i]==='gagoh'&&performance.now()-serial.last>600;
     $('#st'+i).textContent=sig?L('TIADA ISYARAT RC','NO RC SIGNAL'):`${M.combat?(M.lic[i]?'✅ '+L('ADA LESEN','LICENSED'):'🔒 '+L('TIADA LESEN','NO LICENCE'))+' · ':''}${r.volt.toFixed(1)} V · ${Math.round(r.m*1000)} g${r.slip[0]||r.slip[1]?' · '+L('GELINCIR','SLIP'):''}${r.lift>0.12?' · '+L('DICUNGKIL','LIFTED'):''}`;
