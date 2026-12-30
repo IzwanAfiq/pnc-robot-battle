@@ -41,6 +41,8 @@ p{font-size:14px}ol{padding-left:22px}li{margin:5px 0}.score{font-size:40px;font
 #mid{position:absolute;top:8px;left:50%;transform:translateX(-50%);text-align:center}#clock{font-size:36px;font-weight:900;font-variant-numeric:tabular-nums;text-shadow:0 2px 8px #000}
 #mid button{pointer-events:auto;padding:4px 10px}
 #count{position:absolute;top:32%;left:0;right:0;text-align:center;font-size:96px;font-weight:900;text-shadow:0 0 30px #007a76,0 4px 10px #000}
+#sndhint{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9;background:#00A19C;color:#fff;padding:9px 18px;border-radius:20px;font-weight:700;font-size:14px;white-space:nowrap;pointer-events:none}
+#sndhint[hidden]{display:none}
 #toast{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);background:#000c;padding:8px 18px;border-radius:20px;opacity:0;transition:opacity .3s;font-weight:700;max-width:92vw;text-align:center}
 #pad{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));z-index:3;display:none;justify-content:space-between;align-items:flex-end;padding:0 16px;pointer-events:none;-webkit-touch-callout:none}
 #pad div{display:flex;gap:12px;pointer-events:auto}#pad .fb{flex-direction:column}
@@ -105,7 +107,7 @@ body.training #sayb{display:none}
 <div id="tp" hidden></div>
 <div class="bub" id="bub0" hidden></div><div class="bub" id="bub1" hidden></div>
 <section id="saybox" aria-label="Chat" hidden><div id="saywho" class="seg" hidden><button></button><button></button></div><div id="saystk"></div><div id="saylog" role="log"></div><form id="sayform"><input type="text" id="sayin" maxlength="120" autocomplete="off" aria-label="Message"><button id="saygo">Send</button></form></section>
-<div id="ui"></div>
+<div id="ui"></div><div id="sndhint" hidden></div>
 <script>(()=>{var Mg=Object.create;var rl=Object.defineProperty;var bg=Object.getOwnPropertyDescriptor;var Eg=Object.getOwnPropertyNames;var Tg=Object.getPrototypeOf,Ag=Object.prototype.hasOwnProperty;var Cg=(s,e)=>()=>{try{return e||s((e={exports:{}}).exports,e),e.exports}catch(t){throw e=0,t}},Ys=(s,e)=>{for(var t in e)rl(s,t,{get:e[t],enumerable:!0})},wg=(s,e,t,n)=>{if(e&&typeof e=="object"||typeof e=="function")for(let i of Eg(e))!Ag.call(s,i)&&i!==t&&rl(s,i,{get:()=>e[i],enumerable:!(n=bg(e,i))||n.enumerable});return s};var sf=(s,e,t)=>(t=s!=null?Mg(Tg(s)):{},wg(e||!s||!s.__esModule?rl(t,"default",{value:s,enumerable:!0}):t,s));var Fd=Cg((FM,Od)=>{"use strict";var K={};K.generateIdentifier=function(){return Math.random().toString(36).substring(2,12)};K.localCName=K.generateIdentifier();K.splitLines=function(s){return s.trim().split(`
 `).map(e=>e.trim())};K.splitSections=function(s){return s.split(`
 m=`).map((t,n)=>(n>0?"m="+t:t).trim()+`\r
@@ -4493,14 +4495,21 @@ const View = (()=>{
   return {screenOf,init,setMatch,draw,spark,setFocus:i=>focus=i,cycleCam:()=>camMode=(camMode+1)%3,setCam:n=>camMode=n};
 })();
 
-/* All music and sound is synthesised here (original), so the game needs no audio files. */
+/* Match and training music and all sound effects are synthesised here (original).
+   The home screen plays music/boss-battle.mp3 (Boss Battle Theme by Cleyton Kauffman, CC0); if that file is missing, a synthesised track plays instead. */
 'use strict';
 const Sound = (()=>{
-  let ac, master, musicBus, sfxBus, pump, noiseBuf, track=null, step=0, nextT=0, motors=[];
+  let ac, master, musicBus, sfxBus, pump, noiseBuf, track=null, step=0, nextT=0, motors=[], song=null, songBad=false;
   const set={music:true,sfx:true};
   const hz=m=>440*Math.pow(2,(m-69)/12);
+  // The home song plays only on the menu, with music on and the tab in view. force: inside a tap, before the audio has finished waking.
+  function syncSong(force){
+    if(!song||songBad)return;
+    if(track==='menu'&&set.music&&!document.hidden&&(force||ac.state==='running')){ if(song.paused)song.play().catch(()=>{}); }
+    else if(!song.paused) song.pause();
+  }
   function init(){
-    if(ac){ac.resume();return;}
+    if(ac){ if(ac.state!=='running')ac.resume().catch(()=>{}); syncSong(true); return; }
     ac=new (window.AudioContext||window.webkitAudioContext)();
     const comp=ac.createDynamicsCompressor(); comp.connect(ac.destination);
     master=ac.createGain(); master.gain.value=0.8; master.connect(comp);
@@ -4510,6 +4519,12 @@ const Sound = (()=>{
     pump=ac.createGain(); pump.connect(musicBus); // bass and chords duck on every kick
     motors=[0,1].map(()=>{const o=ac.createOscillator(),f=ac.createBiquadFilter(),g=ac.createGain();o.type='sawtooth';o.frequency.value=60;f.type='lowpass';f.frequency.value=700;g.gain.value=0;
       o.connect(f);f.connect(g);g.connect(sfxBus);o.start();return{o,g};});
+    song=new Audio(); song.loop=true; song.preload='auto';
+    song.onerror=()=>{songBad=true;}; song.src='music/boss-battle.mp3';
+    const sg=ac.createGain(); sg.gain.value=1.4; ac.createMediaElementSource(song).connect(sg); sg.connect(musicBus);
+    ac.onstatechange=()=>syncSong();
+    document.addEventListener('visibilitychange',()=>{ if(document.hidden)ac.suspend(); else ac.resume().catch(()=>{}); syncSong(); });
+    ac.resume().catch(()=>{}); syncSong(true);
     setInterval(schedule,40);
   }
   function tone(t,freq,dur,type,vol,bus,slide){
@@ -4558,16 +4573,17 @@ const Sound = (()=>{
     }
   }
   function schedule(){
-    if(!track||!ac||ac.state!=='running')return;
+    if(!track||!ac||ac.state!=='running'||(track==='menu'&&!songBad))return;
     const dt=60/({battle:140,final:156,train:112}[track]||96)/4;
     if(nextT<ac.currentTime) nextT=ac.currentTime+0.05;
     while(nextT<ac.currentTime+0.2){ playStep(nextT,dt); nextT+=dt; step++; }
   }
   const at=()=>ac.currentTime;
   return {
-    init, set,
-    play(name){ if(track!==name){track=name;step=0;nextT=0;} },
-    toggle(k){ set[k]=!set[k]; if(ac){ (k==='music'?musicBus:sfxBus).gain.value=set[k]?(k==='music'?0.5:1):0; } return set[k]; },
+    init, set, // Browsers can hold back the song even when the audio engine itself is running, so check both.
+    running:()=>!!ac&&ac.state==='running'&&(track!=='menu'||!set.music||songBad||!song.paused),
+    play(name){ if(track!==name){track=name;step=0;nextT=0; if(song&&name==='menu')song.currentTime=0; syncSong();} },
+    toggle(k){ set[k]=!set[k]; if(ac){ (k==='music'?musicBus:sfxBus).gain.value=set[k]?(k==='music'?0.5:1):0; syncSong(); } return set[k]; },
     beep(high){ if(ac) tone(at(),high?1320:660,high?0.5:0.18,'square',0.25,sfxBus); },
     hit(v){ if(!ac)return; const k=Math.min(1,v/90); noise(at(),0.12,0.25+k*0.6,'lowpass',900+k*1500,sfxBus); tone(at(),130,0.14,'triangle',0.3+k*0.4,sfxBus,55); },
     point(){ if(ac){ tone(at(),988,0.09,'square',0.2,sfxBus); tone(at()+0.08,1319,0.22,'square',0.2,sfxBus); } },
@@ -5256,6 +5272,17 @@ $('#pz').onclick=()=>pause(!G0.paused); $('#mn').onclick=()=>pause(true); $('#cm
 try{ View.init($('#c')); demoMatch(); showIntro(); countVisit().catch(()=>{}); requestAnimationFrame(frame); }
 catch(e){ panel(`<div class="card"><h2>WebGL</h2><p>${L('Pelayar ini tidak dapat memaparkan 3D. Cuba Chrome atau Edge.','This browser cannot show 3D. Try Chrome or Edge.')}</p></div>`); console.error(e); }
 View.setCam(Number(store.get('cam',0))||0);
+/* Music starts as the game opens. Many browsers hold sound back until the first tap, click or key, so ask for one and start on it. */
+Sound.play('menu');
+try{
+  Sound.init();
+  const wakes=['pointerdown','pointerup','touchend','click','keydown'], hint=$('#sndhint');
+  const wake=()=>{ if(!Sound.running())Sound.init(); };
+  const check=()=>{ const on=Sound.running(); hint.hidden=on||!Sound.set.music||S.screen==='play'; if(on){ wakes.forEach(n=>removeEventListener(n,wake,true)); clearInterval(iv); } };
+  wakes.forEach(n=>addEventListener(n,wake,true));
+  hint.textContent=L('🔊 Tekan mana-mana untuk mula lagu','🔊 Tap anywhere to start the music');
+  const iv=setInterval(check,200);
+}catch(e){ console.error(e); }
 window.__game={showCombat,hear,endMatch,startTraining,showTour,endTraining,placeSolo,S,G0,CFG,serial,online,Net,showMenu,startRound,beginMatch,showGarage,showControls};
 
 </script></body></html>
