@@ -3900,15 +3900,11 @@ const weightOf = b => frameOf(b) + PARTS.motor[b.motor].g + PARTS.wheel[b.wheel]
 
 const clamp = (v,a,b) => v<a?a:v>b?b:v;
 
-/* Same mixing as the ROBOBUAS RC GAGOH V3.0 firmware: deadband 40, fwd±turn, trimmer compensation.
-   keepSpeed (used for people, not the computer) gives back the forward speed that the 255 limit takes away in a turn,
-   so the robot does not slow down when it steers. */
-const WHEEL_MAX=1.5;
-function mix(fwd, turn, trimF=0, trimB=0, keepSpeed=false){
+/* Same mixing as the ROBOBUAS RC GAGOH V3.0 firmware: deadband 40, fwd±turn, trimmer compensation. */
+function mix(fwd, turn, trimF=0, trimB=0){
   let f = clamp(fwd,-1,1)*255, t = clamp(turn,-1,1)*255;
   if (Math.abs(f)<40 && Math.abs(t)<40) return {l:0,r:0};
   let l = clamp(f+t,-255,255), r = clamp(f-t,-255,255);
-  if (keepSpeed){ const lost = f-(l+r)/2; l += lost; r += lost; } // same turn, full speed
   // trim value: negative trims the left motor, positive trims the right motor
   const cl = v => v<0 ? -v : 0, cr = v => v>0 ? v : 0;
   if (l>0) l -= cl(trimF)*Math.abs(l)/255;
@@ -3916,6 +3912,15 @@ function mix(fwd, turn, trimF=0, trimB=0, keepSpeed=false){
   if (l<0) l += cl(trimB)*Math.abs(l)/255;
   if (r<0) r += cr(trimB)*Math.abs(r)/255;
   return { l:l/255, r:r/255 };
+}
+
+/* Steering for people, as in PNC Robo Soccer: the stick sets how fast the robot turns, the same standing still or at full speed,
+   and turning does not slow it down. Computer rivals keep the plain wheel mixing, which their difficulty was tuned on. */
+const TURN_RATE=7.8, WHEEL_PULL=1.3; // rad/s at full stick; how much a weaker wheel pulls the robot aside
+function steer(fwd, turn, trimF=0, trimB=0){
+  const c=mix(fwd,turn,trimF,trimB); if (!c.l&&!c.r&&Math.abs(fwd)<0.16&&Math.abs(turn)<0.16) return c;
+  const s=mix(fwd,0,trimF,trimB);
+  return { ...c, a:s.l, b:s.r, y:clamp(turn,-1,1)*TURN_RATE };
 }
 
 function makeRobot(i, build, mismatch, pose){
@@ -3947,6 +3952,8 @@ function drive(o, dt){
   const N = o.m*G*clamp(1-o.lift+o.boost,0.2,1.35);
   const vmax = mot.v*bat.k, stall = mot.f*bat.k*(o.build.wheel==='silikon'?0.97:1);
   const f=fwdOf(o), rg=rgtOf(o);
+  if (o.cmd.y!==undefined) driveSteer(o,dt,{vmax,stall,grip:wh.mu*N*rear,f,rg});
+  else {
   const push=[]; // both wheels read the same state before either impulse is applied
   [-1,1].forEach((side,k)=>{
     const p=world(o,-0.7*o.hl,side*(o.hw-1.4)), rx=p.x-o.x, ry=p.y-o.y;
@@ -3963,6 +3970,7 @@ function drive(o, dt){
     if (Math.abs(cmd)>0.05) o.volt = Math.max(bat.v-0.9, o.volt-0.0012*Math.abs(cmd)*dt*10);
   });
   for (const p of push) impulse(o,...p);
+  }
   // front blade lip drags on the floor
   const p=world(o,0.85*o.hl,0), rx=p.x-o.x, ry=p.y-o.y, v=velAt(o,rx,ry), sp=Math.hypot(v.x,v.y);
   if (sp>0.01){
@@ -3970,6 +3978,19 @@ function drive(o, dt){
     impulse(o,rx,ry,-v.x/sp*j,-v.y/sp*j);
   }
   o.w *= 1-0.6*dt;
+}
+function driveSteer(o,dt,{vmax,stall,grip,f,rg}){
+  const c=o.cmd, on=[-1,1].map(side=>{ const p=world(o,-0.7*o.hl,side*(o.hw-1.4)); return Math.hypot(p.x,p.y)<=R_ARENA; });
+  const share=(on[0]+on[1])/2, limit=grip*share, wl=c.a*o.eff[0], wr=c.b*o.eff[1]; // a wheel over the edge has no grip
+  const vf=o.vx*f.x+o.vy*f.y, vs=o.vx*rg.x+o.vy*rg.y;
+  const want=clamp(2*stall*share*((wl+wr)/2-vf/vmax),-2*stall,2*stall), fl=clamp(want,-limit,limit), fs=clamp(-vs*o.m*0.44/dt,-limit,limit);
+  impulse(o,0,0,(f.x*fl+rg.x*fs)*dt,(f.y*fl+rg.y*fs)*dt);
+  const top=limit*o.hw/o.I*dt; o.w+=clamp(c.y+WHEEL_PULL*(wl-wr)-o.w,-top,top);
+  const k=o.w*dt*0.85*share, cs=Math.cos(k), sn=Math.sin(k), vx=o.vx; // the tyres carry the robot round instead of letting it slide wide
+  o.vx=vx*cs-o.vy*sn; o.vy=vx*sn+o.vy*cs;
+  const slip=Math.abs(want)>limit*1.05; [-1,1].forEach((side,i)=>{
+    o.slip[i]=on[i]&&slip?1:0; o.wheelAng[i]+=(slip||!on[i]?(i?wr:wl)*vmax:vf-side*o.w*o.hw)/3*dt; });
+  if (Math.abs(wl+wr)>0.1||c.y) o.volt=Math.max(PARTS.batt[o.build.batt].v-0.9,o.volt-0.024*Math.max(Math.abs(wl+wr)/2,Math.abs(c.y)/TURN_RATE)*dt);
 }
 
 const corners = o => [[1,1],[1,-1],[-1,-1],[-1,1]].map(([a,b])=>world(o,a*o.hl,b*o.hw));
@@ -4283,7 +4304,7 @@ function parseGagoh(line){
 }
 function rcToAxis(us,min,max){ return clamp((us-min)/(max-min)*2-1,-1,1); }
 
-if (typeof module!=='undefined') module.exports={newTraining,stepTraining,placeCone,TOUR,newMatch,stepMatch,thinkAI,makeAI,mix,parseGagoh,rcToAxis,weightOf,DEFAULT_BUILD,cleanBuild,fits,fitPose,frameOf,BOX,CHASSIS,PARTS,SPOTS,R_ARENA};
+if (typeof module!=='undefined') module.exports={newTraining,stepTraining,placeCone,TOUR,newMatch,stepMatch,thinkAI,makeAI,mix,steer,parseGagoh,rcToAxis,weightOf,DEFAULT_BUILD,cleanBuild,fits,fitPose,frameOf,BOX,CHASSIS,PARTS,SPOTS,R_ARENA};
 
 /* 3D view. World: physics (x,y) -> three (x, height, z=y). */
 'use strict';
@@ -4753,7 +4774,7 @@ function readInput(i){
   let t=((wasd?k('KeyD')-k('KeyA'):0)+(arrows?k('ArrowRight')-k('ArrowLeft'):0))*slow*0.72;
   for(const g of [...padsOf(i),...rcOf(i).filter(rcLive).map(rcRead)]){ f+=g.f; t+=g.t; }
   if(i===0){ const tf=touch.u-touch.d, tt=touch.r-touch.l; if(tf) f=tf; if(tt) t=tt*0.72; }
-  return mix(clamp(f,-1,1),clamp(t,-1,1),Number(b.trimF),Number(b.trimB),true);
+  return steer(clamp(f,-1,1),clamp(t,-1,1),Number(b.trimF),Number(b.trimB));
 }
 
 /* one human player: against the computer, in the tournament or in training */
@@ -5129,7 +5150,7 @@ function onData(d){
   if(d.t==='say')return hear(d);
   if(Net.role==='host'){
     if(d.t==='hello'&&!online.remote){ online.remote=cleanBuild(d.build); if(weightOf(online.remote)>500)online.remote.ballast=0; if(online.remote.body===S.builds[0].body)online.remote.body=online.remote.body==='#22b866'?'#1e7bff':'#22b866'; G0.points=[0,0]; G0.round=1; startRound(); }
-    else if(d.t==='in') online.input={l:num(d.l,-WHEEL_MAX,WHEEL_MAX),r:num(d.r,-WHEEL_MAX,WHEEL_MAX),at:performance.now()};
+    else if(d.t==='in') online.input={l:num(d.l,-1,1),r:num(d.r,-1,1),...(typeof d.y==='number'?{a:num(d.a,-1,1),b:num(d.b,-1,1),y:num(d.y,-TURN_RATE,TURN_RATE)}:{}),at:performance.now()};
     else if(d.t==='card'&&S.screen==='cards'&&G0.want==='card'&&['C','D'].includes(d.s)){ G0.want=null; placeHost([G0.hostCard,d.s]); }
     else if(d.t==='pose'&&G0.want==='pose'){ G0.want=null; G0.poses[1]=cleanPose(d); beginMatch(G0.spots); }
     return;
@@ -5335,7 +5356,7 @@ function frame(now){
   const M=G0.M, role=Net.role;
   if(S.screen==='play'&&!G0.paused){
     if(role==='guest'){
-      if(G0.phase==='fight'){ const c=readInput(0); Net.send({t:'in',l:c.l,r:c.r}); }
+      if(G0.phase==='fight'){ const c=readInput(0); Net.send({t:'in',...c}); }
       smooth(dt);
       if(G0.phase==='done')for(const o of [...M.robots,...M.cones]) if(o.out)o.fall+=dt;
       M.robots.forEach((r,i)=>Sound.motor(i,G0.phase!=='fight'||r.out?0:(Math.abs(r.cmd.l)+Math.abs(r.cmd.r))/2));
@@ -5356,7 +5377,7 @@ function frame(now){
       acc+=dt; const h=1/240;
       while(acc>=h&&!M.over){ acc-=h;
         M.robots[0].cmd=readInput(0);
-        if(role==='host') M.robots[1].cmd=performance.now()-online.input.at<500?{l:online.input.l,r:online.input.r}:{l:0,r:0};
+        if(role==='host') M.robots[1].cmd=performance.now()-online.input.at<500?online.input:{l:0,r:0};
         else if(G0.ai){const o=thinkAI(G0.ai,M,1,h); M.robots[1].cmd=mix(o.f,o.t,0,0);}
         else M.robots[1].cmd=readInput(1);
         stepMatch(M,h);
