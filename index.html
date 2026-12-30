@@ -41,6 +41,7 @@ p{font-size:14px}ol{padding-left:22px}li{margin:5px 0}.score{font-size:40px;font
 #mid{position:absolute;top:8px;left:50%;transform:translateX(-50%);text-align:center}#clock{font-size:36px;font-weight:900;font-variant-numeric:tabular-nums;text-shadow:0 2px 8px #000}
 #mid button{pointer-events:auto;padding:4px 10px}
 #count{position:absolute;top:32%;left:0;right:0;text-align:center;font-size:96px;font-weight:900;text-shadow:0 0 30px #007a76,0 4px 10px #000}
+@media(max-width:480px){.seg[data-n=level]{display:grid;grid-template-columns:1fr 1fr}}
 #sndhint{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9;background:#00A19C;color:#fff;padding:9px 18px;border-radius:20px;font-weight:700;font-size:14px;white-space:nowrap;pointer-events:none}
 #sndhint[hidden]{display:none}
 #toast{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);background:#000c;padding:8px 18px;border-radius:20px;opacity:0;transition:opacity .3s;font-weight:700;max-width:92vw;text-align:center}
@@ -4141,12 +4142,54 @@ const TOUR=[
   { name:['AKHIR','FINAL'], ai:{speed:1,react:0.03,noise:0.01,smart:2,wait:0.1}, build:{name:'NAGA',chassis:'pari',wheel:'silikon',blade:'rendah',ballast:40,body:'#15181f',accent:'#ffd21f',decal:'chevron'} },
 ];
 
-const AI_LEVEL = { mudah:{speed:0.32,react:0.45,noise:0.3,smart:0,wait:1.8,careful:true,hes:{every:[1.2,2.6],len:[0.5,1.1]}}, sederhana:{speed:0.6,react:0.16,noise:0.12,smart:1}, sukar:{speed:1,react:0.06,noise:0.03,smart:2} };
+const AI_LEVEL = { mudah:{speed:0.32,react:0.45,noise:0.3,smart:0,wait:1.8,careful:true,hes:{every:[1.2,2.6],len:[0.5,1.1]}}, sederhana:{speed:0.6,react:0.16,noise:0.12,smart:1}, sukar:{speed:1,react:0.06,noise:0.03,smart:2}, gila:{speed:1,react:0.02,noise:0,smart:2,wait:0.05,ahead:true} };
 function makeAI(level){ const L=typeof level==='object'?level:AI_LEVEL[level]; return { L, next:1+Math.random(), pause:0, peek:0, t:0, out:{f:0,t:0}, plan:Math.random()<0.5?'tower':'robot', planT:2+Math.random()*3, wait:L.wait??(level==='mudah'?0.9:level==='sederhana'?0.45:0.2) }; }
+const GILA_BASE={...AI_LEVEL.gila,ahead:false};
 const wrap = a => Math.atan2(Math.sin(a),Math.cos(a));
+
+/* "Susah Gila": tries several moves on a copy of the match, using the same physics, and keeps the one that turns out best.
+   It works on one move per call, so a whole decision takes about 60 ms and the frame rate stays smooth. It gets no extra speed or power. */
+const GILA_MOVES=[['tower'],['robot'],['tower',1,0],['robot',1,0],['robot',1,0.5],['robot',1,-0.5],['robot',0,1],['robot',0,-1],['tower',0,1],['tower',0,-1],['robot',-1,0],['tower',-1,0.5],['tower',-1,-0.5]];
+const GILA_DT=1/60, GILA_STEPS=84, GILA_LAG=GILA_MOVES.length/240;
+function copyMatch(M){
+  return { ...M, robots:M.robots.map(o=>({...o,cmd:{...o.cmd},slip:[0,0],wheelAng:[0,0]})), cones:M.cones.map(c=>({...c})), events:[], lic:[...M.lic] };
+}
+function tryMove(M0, me, move, keep, seen){
+  const M=copyMatch(M0), S=M.robots[me], O=M.robots[1-me], [plan,mf,mt]=move;
+  const mine=makeAI(GILA_BASE), foe=makeAI(GILA_BASE); mine.plan=plan; mine.planT=foe.planT=99; mine.force=true; mine.wait=foe.wait=0;
+  foe.plan=Math.hypot(O.x-M.cones[me].x,O.y-M.cones[me].y)<45?'tower':'robot';
+  for (let n=0;n<GILA_STEPS&&!M.over;n++){
+    const t=n*GILA_DT, a=t<GILA_LAG?keep:mf!==undefined&&t<GILA_LAG+0.3?{f:mf,t:mt}:thinkAI(mine,M,me,GILA_DT);
+    S.cmd=mix(a.f,a.t);
+    if (t<0.35) O.cmd=seen; else { const b=thinkAI(foe,M,1-me,GILA_DT); O.cmd=mix(b.f,b.t); }
+    stepMatch(M,GILA_DT);
+  }
+  const rad=o=>Math.hypot(o.x,o.y);
+  if (M.over){
+    if (M.reason==='foul') return M.foul===1-me?0:-600;
+    return M.winner===me?1000-M.elapsed+M0.elapsed:M.winner===1-me?-1000+M.elapsed-M0.elapsed:-300;
+  }
+  const own=M.cones[me], tw=M.cones[1-me], far=v=>(v/R_ARENA)**3*60; // the closer to the edge, the more it matters
+  const facing=(A,B)=>Math.cos(Math.atan2(B.y-A.y,B.x-A.x)-A.a), near=clamp(1-Math.hypot(S.x-O.x,S.y-O.y)/70,0,1);
+  let v=far(rad(O))-far(rad(S))+near*22*(facing(S,O)-facing(O,S))+(O.lift-S.lift)*30;
+  if (M.combat){ if (M.lic[me]) v+=80; else v+=far(rad(tw))-Math.hypot(S.x-tw.x,S.y-tw.y)*0.25; if (M.lic[1-me]) v-=80; }
+  else v+=1.3*far(rad(tw))-1.3*far(rad(own))-Math.hypot(S.x-tw.x,S.y-tw.y)*0.18+Math.min(60,Math.hypot(O.x-own.x,O.y-own.y))*0.25;
+  return v;
+}
+function thinkAhead(ai, M, me, dt){
+  const g=ai.g||(ai.g={i:0,best:-1e9,move:GILA_MOVES[0],age:9,base:makeAI(GILA_BASE)});
+  if (g.i===0){ g.snap=copyMatch(M); g.keep=ai.out; g.seen={...M.robots[1-me].cmd}; g.best=-1e9; }
+  const m=GILA_MOVES[g.i], v=tryMove(g.snap,me,m,g.keep,g.seen)+(m===g.move?3:0); // small bonus for sticking to the plan
+  if (v>g.best){ g.best=v; g.next=m; }
+  if (++g.i>=GILA_MOVES.length){ g.i=0; g.move=g.next; g.base.plan=g.move[0]; }
+  g.base.planT=99; g.base.force=true; g.base.wait=0;
+  const [,mf,mt]=g.move, b=mf!==undefined?{f:mf,t:mt}:thinkAI(g.base,M,me,dt);
+  return ai.out={f:b.f,t:b.t};
+}
 
 function thinkAI(ai, M, me, dt){
   if (M.elapsed<ai.wait) return {f:0,t:0};
+  if (ai.L.ahead && !M.robots[1-me].out && !M.robots[me].out) return thinkAhead(ai,M,me,dt);
   const hes=ai.L.hes; // a beginner stops now and then to think, glancing left or right
   if (hes){
     const between=([a,b])=>a+Math.random()*(b-a);
@@ -4167,7 +4210,7 @@ function thinkAI(ai, M, me, dt){
   if (ai.escape>0){ ai.escape-=ai.L.react; return ai.out={f:-ai.L.speed,t:ai.side*0.55*ai.L.speed}; }
   else if (O.out) plan='wait';
   else if (tower.out) plan='robot';
-  else if (ai.L.smart===2){
+  else if (ai.L.smart===2 && !ai.force){
     const threat=Math.hypot(O.x-mine.x,O.y-mine.y), myGo=Math.hypot(S.x-tower.x,S.y-tower.y);
     if (threat<26) plan='robot'; else if (myGo<45) plan='tower';
   }
@@ -4787,7 +4830,7 @@ function showIntro(tab){
   const onoff=k=>seg(k,Sound.set[k]?1:0,[[1,'On'],[0,'Off']]), b=best(), at=tourStage();
   const body=tab==='set'?`<label>${L('Nama robot anda','Your robot name')}</label><input type="text" id="inm" maxlength="10" value="${esc(S.builds[0].name)}" placeholder="${L('Taip nama','Type a name')}">
       <label>${L('Pemain','Players')}</label>${seg('players',S.players,[[1,L('1 pemain','1 player')],[2,L('2 pemain','2 players')],['net',L('Dalam talian','Online')]])}
-      ${S.players===1?`<label>${L('Robot lawan','Rival robot')}</label>${seg('level',S.level,[['mudah',L('Mudah','Easy')],['sederhana',L('Sederhana','Medium')],['sukar',L('Sukar','Hard')]])}`:''}
+      ${S.players===1?`<label>${L('Robot lawan','Rival robot')}</label>${seg('level',S.level,[['mudah',L('Mudah','Easy')],['sederhana',L('Sederhana','Medium')],['sukar',L('Sukar','Hard')],['gila',L('Susah Gila','Insane')]])}`:''}
       <label>${L('Kamera','Camera')}</label>${seg('cam',store.get('cam',0),[[0,L('Seluruh gelanggang','Whole field')],[1,L('Dari atas','Top view')],[2,L('Belakang robot','Behind robot')]])}
       <div class="duo"><div><label>${L('Muzik','Music')}</label>${onoff('music')}</div><div><label>${L('Kesan bunyi','Sound effects')}</label>${onoff('sfx')}</div></div>
       <label>${L('Bahasa','Language')}</label>${seg('lang',lang,[['bm','Bahasa Melayu'],['en','English']])}
