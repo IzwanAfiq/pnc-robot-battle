@@ -5167,11 +5167,11 @@ function endMatch(netRoundOver){
     const extra=tour&&roundOver?`<h3>${champion?L('🏆 JUARA KEJOHANAN! 🏆','🏆 TOURNAMENT CHAMPION! 🏆'):w===0?L('Anda mara ke peringkat seterusnya!','You advance to the next stage!'):w===1?L('Anda tersingkir. Cuba lagi!','You are knocked out. Try again!'):L('Seri. Ulang peringkat ini.','Drawn. Replay this stage.')}</h3>`:roundOver?`<h3>${w===null?L('Pusingan seri','Round drawn'):L(`Pasukan ${TEAM[w].name[0]} menang pusingan!`,`${TEAM[w].name[1]} team wins the round!`)}</h3>
         <p>${L('Mata liga','League points')}: <b style="color:${TEAM[0].css}">${G0.points[0]}</b> – <b style="color:${TEAM[1].css}">${G0.points[1]}</b></p>`:'';
     panel(`<div class="card"><h2 style="color:${M.winner===null?'#ffd24a':TEAM[M.winner].css}">${title}</h2><p>${foul?(M.foul===2?L('Kedua-dua robot menolak tanpa lesen','Both robots pushed without a licence'):L(`${TEAM[M.foul].name[0]} menolak robot tanpa lesen`,`${TEAM[M.foul].name[1]} pushed a robot without a licence`)):L(...REASON[M.reason])}</p><p class="score">${G0.wins[0]} – ${G0.wins[1]}</p>${extra}
-      ${guest?`<p>${L('Menunggu hos…','Waiting for the host…')}</p>`:`<button class="big" id="nx">${foul?L('Lawan semula','Rematch'):!roundOver?L('Perlawanan seterusnya','Next match'):!tour?L('Pusingan baharu','New round'):w===0?(champion?L('Lihat kejohanan','View tournament'):L('Peringkat seterusnya','Next stage')):L('Cuba lagi','Try again')}<span id="brk"></span></button>`}<button id="mn">${L('Menu utama','Main menu')}</button></div>`);
+      ${guest?`<p>${L('Menunggu hos…','Waiting for the host…')}</p>`:`<button class="big" id="nx">${foul?L('Lawan semula','Rematch'):!roundOver?L('Perlawanan seterusnya','Next match'):!tour?L('Pusingan baharu','New round'):w===0?(champion?L('Lihat kejohanan','View tournament'):L('Peringkat seterusnya','Next stage')):L('Cuba lagi','Try again')}<span id="brk"></span></button>`}<button id="rmn">${L('Menu utama','Main menu')}</button></div>`);
     const next=()=>{ clearInterval(G0.iv); if(roundOver&&tour){ demoMatch(); w===0?showTour():startStage(); } else if(roundOver){G0.round++;startRound();} else {if(!foul)G0.matchNo++;pickCards(0,[]);} };
     let left=10;
     if(!roundOver&&!guest){ $('#brk').textContent=` (${left})`; G0.iv=setInterval(()=>{ if(!$('#brk'))return clearInterval(G0.iv); if(--left<=0)next(); else $('#brk').textContent=` (${left})`; },1000); }
-    click('#nx',next); click('#mn',()=>{clearInterval(G0.iv);demoMatch();showMenu();});
+    click('#nx',next); click('#rmn',()=>{clearInterval(G0.iv);demoMatch();showMenu();});
   },1100);
 }
 
